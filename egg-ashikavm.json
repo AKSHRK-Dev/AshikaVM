@@ -1,0 +1,62 @@
+{
+    "_comment": "AshikaVM - https://github.com/AKSHRK-Dev/AshikaVM",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": "https://raw.githubusercontent.com/AKSHRK-Dev/AshikaVM/main/egg-ashikavm.json"
+    },
+    "exported_at": "2026-12-04T00:00:00+09:00",
+    "name": "AshikaVM",
+    "author": "ashika@ashikanw.com",
+    "description": "Ubuntu, Debian, Alpine, Arch, Fedora, Rocky and many more Linux distributions in a server, as root (proot). No privileges needed, very small memory and CPU use. https://github.com/AKSHRK-Dev/AshikaVM",
+    "features": null,
+    "docker_images": {
+        "AshikaVM": "ghcr.io/akshrk-dev/ashikavm:latest"
+    },
+    "file_denylist": [],
+    "startup": "/opt/ashikavm/bin/ashikavm-start",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"AshikaVM is ready\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/sh\n# AshikaVM: the OS is downloaded on the first start (so it works the same on every panel).\nmkdir -p /mnt/server\necho \"AshikaVM: the OS will be installed on the first start.\"\n",
+            "container": "alpine:3.21",
+            "entrypoint": "sh"
+        }
+    },
+    "variables": [
+        {
+            "name": "OS",
+            "description": "Linux distribution to install on the first start, e.g. ubuntu, debian, alpine, archlinux, fedora, rockylinux, almalinux, opensuse, voidlinux, kali, devuan. Leave empty to choose from a list in the console. To change it later run \"ashikavm reinstall NAME\" inside.",
+            "env_variable": "OS_DISTRO",
+            "default_value": "ubuntu",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:40|regex:/^[a-z0-9._-]*$/",
+            "field_type": "text"
+        },
+        {
+            "name": "OS version",
+            "description": "Version (release) of the distribution, e.g. noble, bookworm, 3.21, 41. \"auto\" picks the newest stable/LTS release.",
+            "env_variable": "OS_RELEASE",
+            "default_value": "auto",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:40|regex:/^[A-Za-z0-9._-]*$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Language",
+            "description": "Language of AshikaVM's messages: ja or en.",
+            "env_variable": "AVM_LANG",
+            "default_value": "ja",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:ja,en",
+            "field_type": "text"
+        }
+    ]
+}

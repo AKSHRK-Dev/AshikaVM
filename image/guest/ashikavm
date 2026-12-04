@@ -1,0 +1,318 @@
+#!/bin/sh
+# AshikaVM: the command for use inside the guest Linux.  Try: ashikavm help
+#
+# Backups, restores and reinstalls need the guest stopped, so they are handed to the outside
+# (written to /opt/ashikavm/state/request): the guest stops its services, ends, the work is done
+# outside, and the guest starts again by itself.
+
+STATE=/opt/ashikavm/state
+BACKUPS=/opt/ashikavm/backups
+t() { if [ "${AVM_LANG:-ja}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say() { printf '\033[1;36m[AshikaVM]\033[0m %s\n' "$(t "$1" "$2")"; }
+fail() { printf '\033[1;31m[AshikaVM]\033[0m %s\n' "$(t "$1" "$2")" >&2; exit 1; }
+conf_get() { [ -f "$1" ] && sed -n "s/^$2=//p" "$1" | head -n 1; }
+
+human() { # bytes -> human readable
+  awk -v b="$1" 'BEGIN { split("B KB MB GB TB", u); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i] }'
+}
+
+# Stop services, then end proot (the outside carries on with what we asked, or stops).
+end_guest() {
+  /usr/bin/systemctl __shutdown 2>/dev/null
+  _p=$(cat "$STATE/proot.pid" 2>/dev/null)
+  [ -n "$_p" ] && kill -s TERM "$_p" 2>/dev/null
+  sleep 5
+  exit 0
+}
+
+request() {
+  printf '%s\n' "$*" >"$STATE/request"
+  say "AshikaVM がいったん止まって作業し、終わったら自動で起動し直します。" "AshikaVM will stop, do the work, and start again by itself."
+  end_guest
+}
+
+confirm() { # confirm WORD  -> the user must type WORD
+  printf '%s ' "$(t "続けるには「$1」と入力してください:" "Type \"$1\" to continue:")"
+  read -r _ans
+  [ "$_ans" = "$1" ] || fail "やめました。" "Cancelled."
+}
+
+# ---------------------------------------------------------------- status
+
+cg_read() { [ -r "/sys/fs/cgroup/$1" ] && cat "/sys/fs/cgroup/$1" 2>/dev/null; }
+
+cmd_status() {
+  _os=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-$NAME}")
+  printf '%-10s %s (%s)\n' "OS" "${_os:-Linux}" "$(uname -m)"
+  printf '%-10s %s\n' "AshikaVM" "${AVM_VERSION:-}"
+
+  # memory: cgroup v2, then v1
+  _mu=$(cg_read memory.current); _mm=$(cg_read memory.max)
+  [ -n "$_mu" ] || { _mu=$(cg_read memory/memory.usage_in_bytes); _mm=$(cg_read memory/memory.limit_in_bytes); }
+  if [ -n "$_mu" ]; then
+    if [ -n "$_mm" ] && [ "$_mm" != max ] && [ "$_mm" -lt 1000000000000000 ] 2>/dev/null; then
+      printf '%-10s %s / %s (%s%%)\n' "$(t メモリ Memory)" "$(human "$_mu")" "$(human "$_mm")" $((_mu * 100 / _mm))
+    else
+      printf '%-10s %s\n' "$(t メモリ Memory)" "$(human "$_mu")"
+    fi
+  fi
+
+  # CPU: limit from cpu.max, usage measured over one second
+  _cores=$(nproc 2>/dev/null || echo 1)
+  _cm=$(cg_read cpu.max)
+  case $_cm in [0-9]*) _quota=${_cm%% *}; _period=${_cm##* }; _limit=$(awk -v q="$_quota" -v p="$_period" 'BEGIN { printf "%.2f", q / p }') ;; *) _limit=$_cores ;; esac
+  _u1=$(cg_read cpu.stat | awk '/^usage_usec/ { print $2 }')
+  if [ -n "$_u1" ]; then
+    sleep 1
+    _u2=$(cg_read cpu.stat | awk '/^usage_usec/ { print $2 }')
+    _pct=$(awk -v a="$_u1" -v b="$_u2" -v l="$_limit" 'BEGIN { printf "%.1f", (b - a) / 10000 / l }')
+    printf '%-10s %s%% (%s %s)\n' "CPU" "$_pct" "$(t 上限 limit)" "$(awk -v l="$_limit" 'BEGIN { printf "%g", l }') $(t コア cores)"
+  fi
+
+  # disk: the guest's files (this can take a few seconds on a big system)
+  # AshikaVM's own folders (backups, downloads) live on the same disk: leave them out
+  _du=$(du -sxk / 2>/dev/null | awk '{ print $1 }')
+  _own=$(du -sk "$BACKUPS" /opt/ashikavm/state 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
+  [ -n "$_du" ] && _du=$(((_du - _own) * 1024))
+  [ -n "$_du" ] && printf '%-10s %s\n' "$(t ディスク Disk)" "$(human "$_du")"
+  _bk=$(du -sk "$BACKUPS" 2>/dev/null | awk '{ print $1 * 1024 }')
+  [ -n "$_bk" ] && [ "$_bk" -gt 4096 ] && printf '%-10s %s\n' "$(t バックアップ Backups)" "$(human "$_bk")"
+
+  [ -n "${SERVER_PORT:-}" ] && printf '%-10s %s\n' "$(t ポート Port)" "$SERVER_PORT"
+  echo
+  /usr/bin/systemctl list-units
+}
+
+# ---------------------------------------------------------------- ports
+
+hex_ip4() { # 0100007F -> 127.0.0.1
+  _h=$1
+  printf '%d.%d.%d.%d' "0x$(echo "$_h" | cut -c7-8)" "0x$(echo "$_h" | cut -c5-6)" "0x$(echo "$_h" | cut -c3-4)" "0x$(echo "$_h" | cut -c1-2)"
+}
+
+cmd_ports() {
+  [ -n "${SERVER_PORT:-}" ] && say "外から届くのは、パネルで割り当てられたポートだけです（メイン: $SERVER_PORT）。" "Only ports allocated in the panel are reachable from outside (main: $SERVER_PORT)."
+  # socket inode -> program name
+  _map=$(for _fd in /proc/[0-9]*/fd/*; do
+    _l=$(readlink "$_fd" 2>/dev/null) || continue
+    case $_l in socket:*) _pid=${_fd#/proc/}; _pid=${_pid%%/*}; printf '%s %s\n' "${_l#socket:}" "$(cat "/proc/$_pid/comm" 2>/dev/null)" ;; esac
+  done)
+  printf '%-6s %-6s %-16s %s\n' PROTO PORT ADDRESS "$(t プログラム PROGRAM)"
+  for _proto in tcp tcp6 udp udp6; do
+    [ -r "/proc/net/$_proto" ] || continue
+    tail -n +2 "/proc/net/$_proto" | while read -r _sl _local _rem _st _q1 _q2 _q3 _uid _to _inode _rest; do
+      case $_proto in tcp*) [ "$_st" = 0A ] || continue ;; udp*) [ "$_st" = 07 ] || continue ;; esac
+      _port=$((0x${_local##*:}))
+      _addr=${_local%:*}
+      case ${#_addr} in
+        8) _ip=$(hex_ip4 "$_addr") ;;
+        *) case $_addr in 00000000000000000000000000000000) _ip='::' ;; 00000000000000000000000001000000) _ip='::1' ;; *) _ip=IPv6 ;; esac ;;
+      esac
+      _prog=$(printf '%s\n' "$_map" | awk -v i="[$_inode]" '$1 == i { print $2; exit }')
+      printf '%-6s %-6s %-16s %s\n' "$_proto" "$_port" "$_ip" "${_prog:--}"
+    done
+  done | sort -u -k2,2n -k1,1
+}
+
+# ---------------------------------------------------------------- packages
+
+pkg_install() { # pkg_install apt:"a b" apk:"c" pacman:"d" dnf:"e" zypper:"f" xbps:"g"
+  for _spec in "$@"; do
+    _pm=${_spec%%:*} _pk=${_spec#*:}
+    case $_pm in
+      apt) command -v apt-get >/dev/null 2>&1 && { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $_pk; return; } ;;
+      apk) command -v apk >/dev/null 2>&1 && { apk add --no-cache $_pk; return; } ;;
+      pacman) command -v pacman >/dev/null 2>&1 && { pacman -Sy --noconfirm --needed $_pk; return; } ;;
+      dnf) command -v dnf >/dev/null 2>&1 && { dnf install -y $_pk; return; }
+           command -v yum >/dev/null 2>&1 && { yum install -y $_pk; return; } ;;
+      zypper) command -v zypper >/dev/null 2>&1 && { zypper --non-interactive install $_pk; return; } ;;
+      xbps) command -v xbps-install >/dev/null 2>&1 && { xbps-install -Sy $_pk; return; } ;;
+    esac
+  done
+  fail "この OS では自動で入れられません。パッケージマネージャーで入れてください。" "Cannot install automatically on this OS. Please use its package manager."
+}
+
+has_root_login() { # a password for root, or an authorized key
+  [ -s /root/.ssh/authorized_keys ] && return 0
+  _h=$(sed -n 's/^root:\([^:]*\):.*/\1/p' /etc/shadow 2>/dev/null)
+  case $_h in '' | '!'* | '*'*) return 1 ;; *) return 0 ;; esac
+}
+
+# ---------------------------------------------------------------- ssh
+
+cmd_ssh() {
+  case ${1:-status} in
+    on)
+      _port=${2:-${SERVER_PORT:-}}
+      [ -n "$_port" ] || fail "ポートを指定してください: ashikavm ssh on ポート番号" "Give a port: ashikavm ssh on PORT"
+      command -v dropbear >/dev/null 2>&1 || pkg_install apt:dropbear-bin apk:dropbear pacman:dropbear dnf:dropbear zypper:dropbear xbps:dropbear
+      _db=$(command -v dropbear)
+      [ -n "$_db" ] || fail "dropbear を入れられませんでした。" "Could not install dropbear."
+      mkdir -p /etc/dropbear /root/.ssh && chmod 700 /root/.ssh
+      if ! has_root_login; then
+        say "root のパスワードを決めてください（SSH のログインに使います）。" "Set a password for root (used to log in over SSH)."
+        passwd root || fail "パスワードを決められませんでした。" "Could not set the password."
+      fi
+      cat >/etc/systemd/system/ashikavm-ssh.service <<EOF
+[Unit]
+Description=AshikaVM SSH (dropbear) on port $_port
+[Service]
+ExecStart=$_db -F -E -R -p 0.0.0.0:$_port
+Restart=on-failure
+EOF
+      /usr/bin/systemctl stop ashikavm-ssh >/dev/null 2>&1
+      /usr/bin/systemctl enable --now ashikavm-ssh >/dev/null || fail "SSH を起動できませんでした（journalctl -u ashikavm-ssh）。" "Could not start SSH (journalctl -u ashikavm-ssh)."
+      say "SSH を起動しました。つなぎ方: ssh root@サーバーのアドレス -p $_port" "SSH is running. Connect with: ssh root@SERVER-ADDRESS -p $_port"
+      ;;
+    off) /usr/bin/systemctl disable --now ashikavm-ssh >/dev/null 2>&1; say "SSH を止めました。" "SSH stopped." ;;
+    *) /usr/bin/systemctl status ashikavm-ssh 2>/dev/null | head -n 3 || say "SSH は使っていません（ashikavm ssh on で始めます）。" "SSH is off (start it with: ashikavm ssh on)." ;;
+  esac
+}
+
+# ---------------------------------------------------------------- desktop (VNC)
+
+cmd_gui() {
+  case ${1:-status} in
+    install)
+      say "デスクトップ（Xfce）と VNC を入れます。数百 MB のディスクと、使う間はメモリを多く使います。" "Installing the Xfce desktop and VNC. This needs a few hundred MB of disk, and more memory while it runs."
+      pkg_install \
+        apt:"xfce4 xfce4-terminal dbus-x11 tigervnc-standalone-server tigervnc-tools" \
+        apk:"xfce4 xfce4-terminal dbus-x11 tigervnc" \
+        pacman:"xfce4 tigervnc" \
+        dnf:"xfwm4 xfce4-panel xfdesktop xfce4-session xfce4-settings xfce4-terminal thunar dbus-x11 tigervnc-server" \
+        zypper:"xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-terminal tigervnc" \
+        xbps:"xfce4 tigervnc"
+      say "入れました。始めるには: ashikavm gui start ポート番号" "Done. Start it with: ashikavm gui start PORT"
+      ;;
+    start)
+      _port=${2:-}
+      [ -n "$_port" ] || fail "ポートを指定してください（パネルで割り当てたもの）: ashikavm gui start ポート番号" "Give a port allocated in the panel: ashikavm gui start PORT"
+      _x=$(command -v Xvnc || command -v Xtigervnc)
+      [ -n "$_x" ] || fail "まだ入っていません。先に: ashikavm gui install" "Not installed yet. First run: ashikavm gui install"
+      mkdir -p /root/.vnc
+      if [ ! -s /root/.vnc/passwd ]; then
+        say "VNC のパスワードを決めてください（6〜8文字）。" "Set a VNC password (6 to 8 characters)."
+        vncpasswd /root/.vnc/passwd || fail "パスワードを決められませんでした。" "Could not set the password."
+      fi
+      cat >/etc/systemd/system/ashikavm-vnc.service <<EOF
+[Unit]
+Description=AshikaVM VNC display :1 on port $_port
+[Service]
+ExecStart=$_x :1 -rfbport $_port -rfbauth /root/.vnc/passwd -localhost=0 -SecurityTypes VncAuth -geometry 1280x800 -depth 24
+Restart=on-failure
+EOF
+      cat >/etc/systemd/system/ashikavm-desktop.service <<'EOF'
+[Unit]
+Description=AshikaVM desktop session (Xfce on :1)
+[Service]
+Environment=DISPLAY=:1 XDG_RUNTIME_DIR=/run/ashikavm/xdg
+ExecStartPre=/bin/mkdir -p /run/ashikavm/xdg
+ExecStart=/bin/sh -c 'sleep 2; exec dbus-launch --exit-with-session startxfce4'
+Restart=on-failure
+RestartSec=3
+EOF
+      /usr/bin/systemctl enable --now ashikavm-vnc ashikavm-desktop >/dev/null || fail "起動できませんでした（journalctl -u ashikavm-vnc）。" "Could not start (journalctl -u ashikavm-vnc)."
+      say "VNC を起動しました。VNC ソフトで サーバーのアドレス:$_port につないでください。" "VNC is running. Connect a VNC client to SERVER-ADDRESS:$_port"
+      ;;
+    stop) /usr/bin/systemctl disable --now ashikavm-desktop ashikavm-vnc >/dev/null 2>&1; say "止めました（使わない間はメモリを使いません）。" "Stopped (it uses no memory while off)." ;;
+    *) /usr/bin/systemctl is-active -q ashikavm-vnc && say "VNC は動いています。" "VNC is running." || say "VNC は止まっています。" "VNC is not running." ;;
+  esac
+}
+
+# ---------------------------------------------------------------- OS, backups
+
+cmd_os() {
+  case ${1:-} in
+    list)
+      [ -s "$STATE/index-system" ] || fail "一覧がまだありません。" "The list is not available yet."
+      _arch=$(conf_get "$STATE/os" ARCH)
+      if [ -n "${2:-}" ]; then
+        awk -F';' -v d="$2" -v a="$_arch" '$1 == d && $3 == a && $4 == "default" { print "  " $2 }' "$STATE/index-system" | sort -u
+      else
+        awk -F';' -v a="$_arch" '$3 == a && $4 == "default" { print $1 }' "$STATE/index-system" | sort -u | grep -vxE 'nixos|openwrt' | awk '{ printf "  %-16s", $1; if (NR % 4 == 0) printf "\n" } END { if (NR % 4) printf "\n" }'
+        say "バージョンを見る: ashikavm os list OS名" "Versions: ashikavm os list NAME"
+      fi
+      ;;
+    *)
+      printf '%s %s (%s)  %s %s\n' "$(conf_get "$STATE/os" DISTRO)" "$(conf_get "$STATE/os" RELEASE)" "$(conf_get "$STATE/os" ARCH)" "$(t 入れた日時 installed)" "$(conf_get "$STATE/os" INSTALLED)"
+      ;;
+  esac
+}
+
+cmd_backups() {
+  if ls "$BACKUPS"/*.tar.* >/dev/null 2>&1; then
+    ls -lh "$BACKUPS" | awk 'NR > 1 { print "  " $NF "  (" $5 ")" }'
+  else
+    say "バックアップはありません（作るには: ashikavm backup）。" "No backups yet (create one with: ashikavm backup)."
+  fi
+}
+
+usage() {
+  if [ "${AVM_LANG:-ja}" = en ]; then cat <<'EOF'
+AshikaVM commands
+  ashikavm status                  OS, memory, CPU, disk and running services
+  ashikavm ports                   ports in use, and which ones are reachable
+  ashikavm os                      the installed OS
+  ashikavm os list [NAME]          OSes (or versions of one) that can be installed
+  ashikavm reinstall NAME [VER]    erase everything and install another OS (asks first)
+  ashikavm backup [NAME]           back up the whole system (restarts once)
+  ashikavm backups                 list backups
+  ashikavm restore FILE            go back to a backup (restarts; keeps a backup of now)
+  ashikavm backup-delete FILE      delete a backup
+  ashikavm ssh on [PORT] | off     SSH server (dropbear), only while on
+  ashikavm gui install | start PORT | stop    Xfce desktop over VNC (optional)
+  ashikavm reboot | poweroff       restart or stop the server
+Services: systemctl enable --now NAME, systemctl status NAME, journalctl -u NAME
+Run at every start: /etc/ashikavm/boot.sh
+EOF
+  else cat <<'EOF'
+AshikaVM のコマンド
+  ashikavm status                  OS・メモリ・CPU・ディスクと、動いているサービス
+  ashikavm ports                   使っているポートと、外から届くポート
+  ashikavm os                      入っている OS
+  ashikavm os list [名前]          入れられる OS（名前を付けるとそのバージョン）
+  ashikavm reinstall 名前 [版]     全部消して別の OS を入れる（確認あり）
+  ashikavm backup [名前]           まるごとバックアップ（一度再起動します）
+  ashikavm backups                 バックアップの一覧
+  ashikavm restore ファイル        バックアップに戻す（再起動。今の状態も残します）
+  ashikavm backup-delete ファイル  バックアップを消す
+  ashikavm ssh on [ポート] | off   SSH（dropbear）。オンの間だけ動きます
+  ashikavm gui install | start ポート | stop   Xfce のデスクトップを VNC で（任意）
+  ashikavm reboot | poweroff       再起動・停止
+サービス: systemctl enable --now 名前、systemctl status 名前、journalctl -u 名前
+起動のたびに動かす: /etc/ashikavm/boot.sh
+EOF
+  fi
+}
+
+case ${1:-help} in
+  status) cmd_status ;;
+  ports) cmd_ports ;;
+  services) /usr/bin/systemctl list-units ;;
+  os) shift; cmd_os "$@" ;;
+  reinstall)
+    [ -n "${2:-}" ] || fail "OS を指定してください: ashikavm reinstall ubuntu [バージョン]（一覧: ashikavm os list）" "Give the OS: ashikavm reinstall ubuntu [VERSION] (list: ashikavm os list)"
+    grep -q "^$2;" "$STATE/index-system" 2>/dev/null || fail "その OS はありません（一覧: ashikavm os list）。" "No such OS (list: ashikavm os list)."
+    say "今のシステムは全部消えます（バックアップは残ります）。" "Everything in the current system will be erased (backups are kept)."
+    confirm "$2"
+    request reinstall "$2" "${3:-auto}"
+    ;;
+  backup) request backup "${2:-}" ;;
+  backups) cmd_backups ;;
+  restore)
+    [ -n "${2:-}" ] && [ -f "$BACKUPS/$(basename "$2")" ] || fail "バックアップを指定してください（一覧: ashikavm backups）。" "Give a backup file (list: ashikavm backups)."
+    say "今のシステムをこのバックアップで置き換えます（今の状態もバックアップします）。" "The system will be replaced by this backup (the current state is backed up first)."
+    confirm restore
+    request restore "$(basename "$2")"
+    ;;
+  backup-delete)
+    [ -n "${2:-}" ] && [ -f "$BACKUPS/$(basename "$2")" ] || fail "バックアップを指定してください（一覧: ashikavm backups）。" "Give a backup file (list: ashikavm backups)."
+    rm -f "$BACKUPS/$(basename "$2")" && say "削除しました: $(basename "$2")" "Deleted: $(basename "$2")"
+    ;;
+  ssh) shift; cmd_ssh "$@" ;;
+  gui) shift; cmd_gui "$@" ;;
+  reboot) request reboot ;;
+  poweroff | shutdown) say "停止します。" "Stopping."; end_guest ;;
+  version) echo "AshikaVM ${AVM_VERSION:-}" ;;
+  help | -h | --help | *) usage ;;
+esac

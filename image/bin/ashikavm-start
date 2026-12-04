@@ -1,0 +1,160 @@
+#!/bin/sh
+# AshikaVM: the server's start command.
+#
+#   1. On the first start, install the OS chosen in the panel (OS_DISTRO / OS_RELEASE),
+#      or ask for it in the console when OS_DISTRO is empty.
+#   2. Carry out what was asked from inside (backup, restore, reinstall). These need the guest stopped,
+#      so the guest asks, exits, and comes back by itself.
+#   3. Run the guest Linux under proot as a fake root, with the console attached.
+#
+# Only two processes stay running besides your own programs: this script (BusyBox sh) and proot.
+set -u
+
+AVM_ROOT=${ASHIKAVM_ROOT:-/opt/ashikavm}
+. "$AVM_ROOT/lib/common.sh"
+. "$AVM_ROOT/lib/catalog.sh"
+. "$AVM_ROOT/lib/install.sh"
+. "$AVM_ROOT/lib/backup.sh"
+
+PROOT=${ASHIKAVM_PROOT:-$AVM_ROOT/bin/proot}
+REQUEST=$AVM_STATE/request
+
+cd "$AVM_DATA" || exit 1
+mkdir -p "$AVM_STATE" "$AVM_STATE/tmp" "$AVM_BACKUPS"
+
+banner() {
+  printf '\n\033[1;36m  AshikaVM\033[0m v%s (%s)\n\n' "$AVM_VERSION" "$(avm_arch)"
+}
+
+# Ask in the console which OS to install (used when OS_DISTRO is empty).
+choose_os() {
+  catalog_refresh || die "OS の一覧を取得できませんでした（ネットワークを確認してください）。" "Could not download the OS list (check the network)."
+  _list=$(catalog_distros)
+  say "入れる OS を番号で選んでください:" "Choose the OS to install (type the number):"
+  printf '%s\n' "$_list" | awk '{ printf "  %2d) %-16s", NR, $1; if (NR % 3 == 0) printf "\n" } END { if (NR % 3) printf "\n" }'
+  while :; do
+    printf '> '
+    read -r _n || exit 1
+    _d=$(printf '%s\n' "$_list" | sed -n "${_n}p" 2>/dev/null)
+    [ -n "$_d" ] && break
+  done
+  _rels=$(catalog_releases "$_d")
+  _auto=$(catalog_auto_release "$_d")
+  say "バージョンを番号で選んでください（Enter で $_auto）:" "Choose the version (Enter for $_auto):"
+  printf '%s\n' "$_rels" | awk '{ printf "  %2d) %s\n", NR, $1 }'
+  printf '> '
+  read -r _n || exit 1
+  _r=$(printf '%s\n' "$_rels" | sed -n "${_n:-0}p" 2>/dev/null)
+  CHOSEN_DISTRO=$_d
+  CHOSEN_RELEASE=${_r:-$_auto}
+}
+
+# Requests written by "ashikavm …" inside the guest. One line: ACTION ARG…
+handle_request() {
+  [ -f "$REQUEST" ] || return 0
+  read -r _action _a1 _a2 <"$REQUEST" || true
+  rm -f "$REQUEST"
+  case $_action in
+    backup) (backup_create "${_a1:-}") ;;
+    restore) (backup_create "before-restore-$(date +%Y%m%d-%H%M%S)" && backup_restore "$_a1") ;;
+    backup-delete) (backup_delete "$_a1") ;;
+    reinstall) (install_os "$_a1" "${_a2:-auto}") ;;
+    reboot) ;;
+    *) warn "わからない依頼です: $_action" "Unknown request: $_action" ;;
+  esac
+  return 0
+}
+
+# Settings copied into the guest at every start (they can change between starts).
+refresh_guest_files() {
+  if [ -r /etc/resolv.conf ] && grep -q nameserver /etc/resolv.conf; then
+    cp /etc/resolv.conf "$AVM_ROOTFS/etc/resolv.conf"
+  else
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' >"$AVM_ROOTFS/etc/resolv.conf"
+  fi
+}
+
+# in_guest COMMAND…: run a command inside the guest Linux as proot's fake root.
+in_guest() {
+  export PROOT_TMP_DIR="$AVM_STATE/tmp"
+  [ -f "$AVM_ROOT/libexec/proot/loader" ] && export PROOT_LOADER="$AVM_ROOT/libexec/proot/loader"
+  _g=$AVM_ROOT/guest
+  "$PROOT" --kill-on-exit -0 -r "$AVM_ROOTFS" -w /root \
+    -b /dev -b /proc -b /sys \
+    -b "$_g:/opt/ashikavm/guest" \
+    -b "$AVM_STATE:/opt/ashikavm/state" \
+    -b "$AVM_BACKUPS:/opt/ashikavm/backups" \
+    -b "$_g/ashikavm:/usr/local/bin/ashikavm" \
+    -b "$_g/systemctl:/usr/bin/systemctl" \
+    -b "$_g/journalctl:/usr/bin/journalctl" \
+    /usr/bin/env -i \
+    HOME=/root USER=root LOGNAME=root \
+    TERM="${TERM:-xterm-256color}" LANG="${LANG_GUEST:-C.UTF-8}" \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    MALLOC_ARENA_MAX=2 \
+    AVM_LANG="$AVM_LANG" AVM_VERSION="$AVM_VERSION" \
+    SERVER_IP="${SERVER_IP:-0.0.0.0}" SERVER_PORT="${SERVER_PORT:-}" SERVER_MEMORY="${SERVER_MEMORY:-}" TZ="${TZ:-UTC}" \
+    "$@"
+}
+
+# Stopping the server (^C from the panel, or a stop signal): stop the services cleanly first
+# (databases get to write their files), then end proot, which ends everything left in the guest.
+stop_guest() {
+  [ -n "${_pid:-}" ] && kill -0 "$_pid" 2>/dev/null || return 0
+  say "サービスを止めています…" "Stopping services…"
+  in_guest /bin/sh /opt/ashikavm/guest/systemctl __shutdown </dev/null >/dev/null 2>&1 &
+  _sd=$!
+  _i=0
+  while kill -0 "$_sd" 2>/dev/null && [ $_i -lt 25 ]; do sleep 1; _i=$((_i + 1)); done
+  kill -TERM "$_sd" 2>/dev/null
+  kill -TERM "$_pid" 2>/dev/null
+}
+
+run_guest() {
+  refresh_guest_files
+  # A background job would normally get /dev/null as its input; keep the console attached.
+  exec 3<&0
+  in_guest /bin/sh /opt/ashikavm/guest/init <&3 &
+  _pid=$!
+  echo "$_pid" >"$AVM_STATE/proot.pid"
+  trap 'stop_guest' TERM INT HUP
+  _rc=0
+  while kill -0 "$_pid" 2>/dev/null; do
+    wait "$_pid"
+    _rc=$?
+  done
+  trap - TERM INT HUP
+  rm -f "$AVM_STATE/proot.pid"
+  return "$_rc"
+}
+
+banner
+[ -x "$PROOT" ] || die "proot が見つかりません: $PROOT" "proot not found: $PROOT"
+handle_request
+
+if [ ! -f "$AVM_STATE/os" ] || [ ! -d "$AVM_ROOTFS" ]; then
+  if [ -n "${OS_DISTRO:-}" ]; then
+    install_os "$OS_DISTRO" "${OS_RELEASE:-auto}"
+  else
+    choose_os
+    install_os "$CHOSEN_DISTRO" "$CHOSEN_RELEASE"
+  fi
+else
+  _now=$(conf_get "$AVM_STATE/os" DISTRO)
+  if [ -n "${OS_DISTRO:-}" ] && [ "$OS_DISTRO" != "$_now" ]; then
+    warn "設定の OS（$OS_DISTRO）と今の OS（$_now）が違います。切り替えるには中で: ashikavm reinstall $OS_DISTRO" \
+      "The OS in the settings ($OS_DISTRO) differs from the installed one ($_now). To switch, run inside: ashikavm reinstall $OS_DISTRO"
+  fi
+fi
+
+while :; do
+  run_guest
+  _rc=$?
+  if [ -f "$REQUEST" ]; then
+    handle_request
+    say "もう一度起動します…" "Starting again…"
+    continue
+  fi
+  say "停止しました。" "Stopped."
+  exit "$_rc"
+done

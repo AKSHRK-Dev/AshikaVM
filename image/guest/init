@@ -1,0 +1,37 @@
+#!/bin/sh
+# AshikaVM: the first program inside the guest Linux (runs as proot's fake root).
+#  1. tasks for the very first start (guest/firstboot)
+#  2. services enabled with "systemctl enable" and /etc/ashikavm/boot.sh, in the background
+#  3. your shell in the console (bash if the OS has it); after "exit", services are stopped cleanly
+
+t() { if [ "${AVM_LANG:-ja}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
+mkdir -p /run/ashikavm /var/log/ashikavm /etc/ashikavm/enabled 2>/dev/null
+# Nothing from the previous run is still alive: forget old process numbers.
+rm -f /run/ashikavm/*.pid /run/ashikavm/*.active /run/ashikavm/*.failed /run/ashikavm/*.stopping 2>/dev/null
+
+if [ -f /etc/ashikavm/firstboot ]; then
+  sh /opt/ashikavm/guest/firstboot && rm -f /etc/ashikavm/firstboot
+fi
+
+/opt/ashikavm/guest/systemctl __boot
+
+if [ -s /etc/ashikavm/boot.sh ] && grep -qvE '^[[:space:]]*(#|$)' /etc/ashikavm/boot.sh; then
+  nohup sh /etc/ashikavm/boot.sh >>/var/log/ashikavm/boot.log 2>&1 </dev/null &
+fi
+
+if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  NAME_LINE=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-$NAME}")
+else
+  NAME_LINE=Linux
+fi
+printf '\033[1;36m[AshikaVM]\033[0m %s\n' "$NAME_LINE"
+printf '\033[1;36m[AshikaVM]\033[0m %s\n' "$(t "使い方: ashikavm help    止めるとき: exit" "Help: ashikavm help    To stop: exit")"
+echo "AshikaVM is ready"
+
+cd /root 2>/dev/null || cd /
+# The shell runs as a child (not exec), so that after "exit" the services can be stopped cleanly.
+if command -v bash >/dev/null 2>&1; then bash -l; else sh -l; fi
+/opt/ashikavm/guest/systemctl __shutdown >/dev/null 2>&1
+exit 0

@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# AshikaVM end-to-end test for one distribution.
+#
+#   tests/smoke.sh IMAGE DISTRO
+#
+# Runs the image with the same restrictions as the ASHIKA panel (stricter than Pterodactyl's defaults):
+# not root, every capability dropped, no-new-privileges, read-only image, 256 MB /tmp, 512 processes,
+# 512 MB memory, 1 CPU. The console is driven through stdin, like the panel's console.
+set -uo pipefail
+
+IMAGE=$1
+DISTRO=$2
+ARCH=$(uname -m)
+case $ARCH in x86_64) LXC_ARCH=amd64 ;; aarch64) LXC_ARCH=arm64 ;; *) LXC_ARCH=$ARCH ;; esac
+
+WORK=$(mktemp -d)
+DATA=$WORK/data
+mkdir -p "$DATA"
+chmod 777 "$DATA"
+NAME=avm-test-$DISTRO-$$
+FAILS=()
+declare -A R
+
+log() { printf '\n==> %s\n' "$*"; }
+fail() { FAILS+=("$1"); printf '::error::%s: %s\n' "$DISTRO" "$1"; }
+
+# Skip distributions the image server does not build for this CPU
+if ! curl -fsSL https://images.linuxcontainers.org/meta/1.0/index-system | awk -F';' -v d="$DISTRO" -v a="$LXC_ARCH" '$1 == d && $3 == a && $4 == "default" { f = 1 } END { exit !f }'; then
+  echo "| $DISTRO | $LXC_ARCH | not built for this CPU (skipped) |||||||||" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit 0
+fi
+
+ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
+
+RUN=0
+start() {
+  RUN=$((RUN + 1))
+  OUT=$WORK/out.$RUN
+  rm -f "$WORK/in"
+  mkfifo "$WORK/in"
+  docker rm -f "$NAME" >/dev/null 2>&1
+  docker run --name "$NAME" -i \
+    --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --read-only \
+    --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m --pids-limit 512 \
+    --memory 512m --memory-swap 512m --cpus 1 \
+    -e OS_DISTRO="$DISTRO" -e OS_RELEASE=auto -e SERVER_PORT=2222 -e AVM_LANG=en -e HOME=/home/container \
+    -v "$DATA:/home/container" \
+    --entrypoint "" "$IMAGE" /bin/sh -c '/opt/ashikavm/bin/ashikavm-start' <"$WORK/in" >"$OUT" 2>&1 &
+  DOCKER_PID=$!
+  exec 9>"$WORK/in"
+}
+send() { printf '%s\n' "$*" >&9; }
+# wait_for PATTERN SECONDS [COUNT]  -> waits until PATTERN appears COUNT times in the current output
+wait_for() {
+  local pat=$1 secs=$2 count=${3:-1} i=0
+  while [ "$i" -lt "$secs" ]; do
+    [ "$(grep -c -- "$pat" "$OUT" 2>/dev/null)" -ge "$count" ] && return 0
+    if ! kill -0 "$DOCKER_PID" 2>/dev/null; then return 1; fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+stop_container() {
+  docker kill --signal INT "$NAME" >/dev/null 2>&1
+  local i=0
+  while kill -0 "$DOCKER_PID" 2>/dev/null && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+  exec 9>&-
+  [ $i -lt 60 ]
+}
+
+# ---------------------------------------------------------------- first start (download + install)
+log "first start: $DISTRO ($LXC_ARCH)"
+t0=$(date +%s)
+start
+if wait_for 'AshikaVM is ready' 900; then
+  R[install]="$(($(date +%s) - t0)) s"
+else
+  fail "did not become ready on the first start"
+  tail -n 40 "$OUT"
+  docker rm -f "$NAME" >/dev/null 2>&1
+  exit 1
+fi
+
+# idle resources right after start (nothing of ours running yet)
+sleep 8
+R[mem]=$(docker stats --no-stream --format '{{.MemUsage}}' "$NAME" | cut -d/ -f1 | xargs)
+R[cpu]=$(docker stats --no-stream --format '{{.CPUPerc}}' "$NAME")
+R[procs]=$(docker top "$NAME" -o pid | tail -n +2 | wc -l)
+log "idle: memory ${R[mem]}, cpu ${R[cpu]}, processes ${R[procs]}"
+docker top "$NAME" -o pid,rss,args
+
+# ---------------------------------------------------------------- packages
+log "package manager"
+send 'for pm in apt-get apk pacman dnf yum zypper xbps-install emerge; do command -v $pm >/dev/null 2>&1 && break; done; echo "PM=$pm"'
+send 'case $pm in apt-get) apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nano ;; apk) apk add -q nano ;; pacman) pacman -Sy --noconfirm --needed nano ;; dnf) dnf install -y -q nano ;; yum) yum install -y -q nano ;; zypper) zypper -n -q install nano ;; xbps-install) xbps-install -Syu xbps; xbps-install -Sy nano ;; *) echo PKG-SKIP ;; esac >/tmp/pkg.log 2>&1; command -v nano >/dev/null && echo PKG-OK || { echo PKG-FAIL; tail -n 15 /tmp/pkg.log; }'
+if wait_for 'PKG-OK\|PKG-FAIL\|PKG-SKIP' 600; then
+  if grep -q PKG-OK "$OUT"; then R[pkg]=ok; elif grep -q PKG-SKIP "$OUT"; then R[pkg]=skip; else R[pkg]=FAIL; fail "package install failed"; fi
+else
+  R[pkg]=FAIL; fail "package install timed out"
+fi
+grep -m1 '^PM=' "$OUT"
+
+# ---------------------------------------------------------------- systemctl stand-in
+log "systemctl"
+send "printf '[Unit]\nDescription=AshikaVM test\n[Service]\nExecStart=/bin/sh -c \"while :; do date > /tmp/avmtest; sleep 2; done\"\nRestart=always\n' > /etc/systemd/system/avmtest.service"
+send 'systemctl enable --now avmtest >/dev/null; sleep 3; echo "SVC=$(systemctl is-active avmtest) FILE=$(test -s /tmp/avmtest && echo yes)"'
+if wait_for 'SVC=' 30 && grep -q 'SVC=active FILE=yes' "$OUT"; then R[systemctl]=ok; else R[systemctl]=FAIL; fail "systemctl service did not run"; fi
+
+# ---------------------------------------------------------------- ashikavm commands
+log "ashikavm status / ports"
+send 'ashikavm status; echo STATUS-END'
+wait_for 'STATUS-END' 60
+grep -q '^Memory' "$OUT" && R[status]=ok || { R[status]=FAIL; fail "ashikavm status shows no memory line"; }
+send 'ashikavm ports; echo PORTS-END'
+wait_for 'PORTS-END' 30 && R[ports]=ok || { R[ports]=FAIL; fail "ashikavm ports"; }
+
+# ---------------------------------------------------------------- SSH (dropbear) with a key
+log "ssh"
+send "mkdir -p /root/.ssh && chmod 700 /root/.ssh && echo '$(cat "$WORK/key.pub")' > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys"
+send 'ashikavm ssh on 2222; echo SSH-STEP-END'
+if wait_for 'SSH-STEP-END' 600 && grep -q 'SSH is running' "$OUT"; then
+  IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")
+  sleep 2
+  if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -i "$WORK/key" -p 2222 "root@$IP" 'echo SSH-OK-$(id -u)' 2>&1 | grep -q 'SSH-OK-0'; then R[ssh]=ok; else R[ssh]=FAIL; fail "ssh login failed"; fi
+elif grep -q 'Cannot install automatically\|Could not install dropbear' "$OUT"; then
+  R[ssh]="no dropbear"
+else
+  R[ssh]=FAIL; fail "ssh did not start"
+fi
+
+# ---------------------------------------------------------------- backup (restarts the guest by itself)
+log "backup"
+send 'ashikavm backup ci-test'
+if wait_for 'AshikaVM is ready' 600 2 && ls "$DATA/backups/" | grep -q '^ci-test\.tar\.'; then
+  R[backup]="ok ($(du -h "$DATA"/backups/ci-test.tar.* | cut -f1))"
+else
+  R[backup]=FAIL; fail "backup"
+fi
+send 'echo "AFTER-BACKUP=$(systemctl is-active avmtest)"'
+wait_for 'AFTER-BACKUP=' 30 && grep -q 'AFTER-BACKUP=active' "$OUT" || fail "enabled service did not come back after the backup restart"
+
+# ---------------------------------------------------------------- clean stop (^C from the panel)
+log "stop"
+if stop_container && grep -q 'Stopping services' "$OUT"; then R[stop]=ok; else R[stop]=FAIL; fail "clean stop"; fi
+
+# ---------------------------------------------------------------- second start (no download) + enabled service
+log "second start"
+t0=$(date +%s)
+start
+if wait_for 'AshikaVM is ready' 120; then
+  R[restart]="$(($(date +%s) - t0)) s"
+  send 'echo "BOOT-SVC=$(systemctl is-active avmtest)"'
+  wait_for 'BOOT-SVC=' 30 && grep -q 'BOOT-SVC=active' "$OUT" || fail "enabled service was not started at boot"
+else
+  R[restart]=FAIL; fail "second start"
+fi
+stop_container
+docker rm -f "$NAME" >/dev/null 2>&1
+
+# the line just before the help hint is the OS name (PRETTY_NAME)
+OSNAME=$(sed 's/\x1b\[[0-9;]*m//g' "$WORK/out.1" | grep -m1 -B1 'Help: ashikavm help' | head -n 1 | sed 's/^\[AshikaVM\] //')
+echo "| $DISTRO | $LXC_ARCH | ${OSNAME:-?} | ${R[install]:-} | ${R[restart]:-} | ${R[mem]:-} | ${R[cpu]:-} | ${R[procs]:-} | ${R[pkg]:-} | ${R[systemctl]:-} | ${R[ssh]:-} | ${R[backup]:-} | ${R[stop]:-} |" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+if [ ${#FAILS[@]} -gt 0 ]; then
+  printf '\nFAILED:\n'; printf ' - %s\n' "${FAILS[@]}"
+  echo "--- last console output ---"; tail -n 60 "$OUT"
+  exit 1
+fi
+echo "all checks passed"

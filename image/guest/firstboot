@@ -1,0 +1,19 @@
+#!/bin/sh
+# AshikaVM: one-time preparation inside the guest, on the first start after installing an OS.
+# Kept short on purpose: anything here costs time and CPU once per install.
+
+t() { if [ "${AVM_LANG:-ja}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+note() { printf '\033[1;36m[AshikaVM]\033[0m %s\n' "$(t "$1" "$2")"; }
+
+# Arch Linux and relatives: the package signing keys are not set up in the image.
+if command -v pacman-key >/dev/null 2>&1 && [ ! -d /etc/pacman.d/gnupg/private-keys-v1.d ]; then
+  note "パッケージの署名鍵を準備しています（初回だけ）…" "Setting up package signing keys (first start only)…"
+  pacman-key --init >/dev/null 2>&1
+  if [ -d /usr/share/pacman/keyrings ]; then
+    for k in /usr/share/pacman/keyrings/*.gpg; do
+      [ -e "$k" ] && pacman-key --populate "$(basename "$k" .gpg)" >/dev/null 2>&1
+    done
+  fi
+fi
+
+exit 0

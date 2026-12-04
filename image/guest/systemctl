@@ -1,0 +1,380 @@
+#!/bin/sh
+# AshikaVM systemctl: a small stand-in for systemd's systemctl (systemd itself cannot run under proot).
+#
+# It reads ordinary unit files (/etc/systemd/system, /lib/systemd/system, /usr/lib/systemd/system …,
+# with drop-ins and foo@.service templates) and supports:
+#   start stop restart reload status is-active is-enabled is-failed enable disable (--now)
+#   list-units list-unit-files cat mask unmask daemon-reload reboot poweroff
+# Services run in the background with their output in /var/log/ashikavm/NAME.log ("journalctl -u NAME").
+# "enable" means: start at every server start. Nothing of this program stays running: a service costs
+# only its own process (plus one tiny sh when Restart= is set).
+#
+# Not supported: socket and timer units, dependencies/ordering (After=, Requires=), User= (everything runs
+# as proot's root), cgroup limits, notify readiness. Packages that only create .wants symlinks are not
+# started automatically: enable what you want with "systemctl enable --now NAME".
+
+RUN=/run/ashikavm
+LOGDIR=/var/log/ashikavm
+EN=/etc/ashikavm/enabled
+MASKED=/etc/ashikavm/masked
+UNIT_DIRS="/etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /lib/systemd/system /usr/lib/systemd/system"
+mkdir -p "$RUN" "$LOGDIR" "$EN" "$MASKED" 2>/dev/null
+
+t() { if [ "${AVM_LANG:-ja}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+err() { printf '%s\n' "$(t "$1" "$2")" >&2; }
+QUIET=0
+NOW=0
+
+# quote a string for sh
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+# "nginx" -> "nginx.service"
+unit_name() {
+  case $1 in
+    *.service | *.socket | *.timer | *.target | *.mount | *.path | *.slice | *.scope) printf '%s' "$1" ;;
+    *) printf '%s.service' "$1" ;;
+  esac
+}
+
+# Path of the unit file (or the template for foo@bar.service). Empty if none.
+unit_file() {
+  _n=$1
+  for _d in $UNIT_DIRS; do [ -f "$_d/$_n" ] && { printf '%s' "$_d/$_n"; return; }; done
+  case $_n in
+    *@*.*)
+      _tpl="${_n%%@*}@.${_n##*.}"
+      for _d in $UNIT_DIRS; do [ -f "$_d/$_tpl" ] && { printf '%s' "$_d/$_tpl"; return; }; done
+      ;;
+  esac
+}
+
+# Load a unit into shell variables: TYPE EXEC_START EXEC_PRE EXEC_POST EXEC_STOP EXEC_RELOAD WORKDIR
+# ENVS ENVFILES RESTART RESTART_SEC PIDFILE DESC REMAIN (multi-value ones are newline separated)
+load_unit() {
+  UNIT=$1
+  FILE=$(unit_file "$UNIT")
+  [ -n "$FILE" ] || return 1
+  TYPE=simple EXEC_START= EXEC_PRE= EXEC_POST= EXEC_STOP= EXEC_RELOAD= WORKDIR= ENVS= ENVFILES= RESTART=no RESTART_SEC=1 PIDFILE= DESC= REMAIN=no
+  _inst=
+  case $UNIT in *@*.*) _inst=${UNIT#*@}; _inst=${_inst%.*} ;; esac
+  _base=${UNIT%.*}
+  # main file, then drop-ins (template ones first, then the instance's)
+  _files=$FILE
+  for _d in $UNIT_DIRS; do
+    for _dd in "$_d/${FILE##*/}.d" "$_d/$UNIT.d"; do
+      [ -d "$_dd" ] && for _c in "$_dd"/*.conf; do [ -f "$_c" ] && _files="$_files
+$_c"; done
+    done
+  done
+  _nl='
+'
+  _section=
+  _cont=
+  # unit file paths never contain spaces, so the default word splitting is fine here
+  for _f in $_files; do
+    while IFS= read -r _line || [ -n "$_line" ]; do
+      # join lines ending with a backslash
+      if [ -n "$_cont" ]; then _line="$_cont $_line"; _cont=; fi
+      case $_line in *\\) _cont=${_line%\\}; continue ;; esac
+      _line=$(printf '%s' "$_line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+      case $_line in '' | '#'* | ';'*) continue ;; '['*']') _section=$_line; continue ;; esac
+      _key=${_line%%=*}
+      _val=${_line#*=}
+      _key=$(printf '%s' "$_key" | sed 's/[[:space:]]*$//')
+      _val=$(printf '%s' "$_val" | sed 's/^[[:space:]]*//')
+      # systemd specifiers
+      _val=$(printf '%s' "$_val" | sed -e "s/%i/$_inst/g" -e "s/%I/$_inst/g" -e "s/%n/$UNIT/g" -e "s/%N/$_base/g" -e "s/%p/${_base%%@*}/g" -e 's/%%/%/g')
+      case "$_section:$_key" in
+        '[Unit]:Description') DESC=$_val ;;
+        '[Service]:Type') TYPE=$_val ;;
+        '[Service]:ExecStart') if [ -z "$_val" ]; then EXEC_START=; else EXEC_START="${EXEC_START:+$EXEC_START$_nl}$_val"; fi ;;
+        '[Service]:ExecStartPre') if [ -z "$_val" ]; then EXEC_PRE=; else EXEC_PRE="${EXEC_PRE:+$EXEC_PRE$_nl}$_val"; fi ;;
+        '[Service]:ExecStartPost') if [ -z "$_val" ]; then EXEC_POST=; else EXEC_POST="${EXEC_POST:+$EXEC_POST$_nl}$_val"; fi ;;
+        '[Service]:ExecStop') if [ -z "$_val" ]; then EXEC_STOP=; else EXEC_STOP="${EXEC_STOP:+$EXEC_STOP$_nl}$_val"; fi ;;
+        '[Service]:ExecReload') if [ -z "$_val" ]; then EXEC_RELOAD=; else EXEC_RELOAD="${EXEC_RELOAD:+$EXEC_RELOAD$_nl}$_val"; fi ;;
+        '[Service]:WorkingDirectory') WORKDIR=${_val#-} ;;
+        '[Service]:Environment') ENVS="${ENVS:+$ENVS$_nl}$_val" ;;
+        '[Service]:EnvironmentFile') ENVFILES="${ENVFILES:+$ENVFILES$_nl}$_val" ;;
+        '[Service]:Restart') RESTART=$_val ;;
+        '[Service]:RestartSec') RESTART_SEC=$(printf '%s' "$_val" | sed 's/[^0-9].*//'); [ -n "$RESTART_SEC" ] || RESTART_SEC=1 ;;
+        '[Service]:PIDFile') PIDFILE=$_val ;;
+        '[Service]:RemainAfterExit') REMAIN=$_val ;;
+      esac
+    done <"$_f"
+  done
+  [ "$WORKDIR" = '~' ] && WORKDIR=/root
+  return 0
+}
+
+# Remove systemd's command prefixes (-, @, +, !, :). Prints "IGNORE<TAB>command"; IGNORE=1 for "-".
+exec_line() {
+  _c=$1 _ig=0
+  while :; do
+    case $_c in
+      -*) _ig=1; _c=${_c#-} ;;
+      [@+!:]*) _c=${_c#?} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\t%s' "$_ig" "$_c"
+}
+
+# Write the environment part of a runner script
+env_lines() {
+  echo "cd $(q "${WORKDIR:-/}") 2>/dev/null || cd /"
+  _oldifs=$IFS
+  IFS='
+'
+  for _ef in $ENVFILES; do
+    _opt=0
+    case $_ef in -*) _opt=1; _ef=${_ef#-} ;; esac
+    if [ -f "$_ef" ]; then echo "set -a; . $(q "$_ef"); set +a"; elif [ "$_opt" = 0 ]; then echo ": # missing EnvironmentFile $(q "$_ef")"; fi
+  done
+  for _e in $ENVS; do
+    IFS=$_oldifs
+    # Environment="A=1" "B=two words"  -> separate assignments (quotes respected)
+    eval "set -- $_e" 2>/dev/null || set -- "$_e"
+    for _kv in "$@"; do
+      case $_kv in *=*) echo "export $(q "$_kv")" ;; esac
+    done
+    IFS='
+'
+  done
+  IFS=$_oldifs
+}
+
+pid_of() { [ -f "$RUN/$1.pid" ] && cat "$RUN/$1.pid" 2>/dev/null; }
+
+running() {
+  _p=$(pid_of "$1")
+  if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then return 0; fi
+  [ -f "$RUN/$1.active" ] && return 0
+  return 1
+}
+
+# Run ExecStartPre/ExecStartPost-like lists in the foreground (logged). Fails on the first error unless "-".
+run_list() {
+  _list=$1
+  [ -n "$_list" ] || return 0
+  _oldifs=$IFS
+  IFS='
+'
+  for _l in $_list; do
+    IFS=$_oldifs
+    _x=$(exec_line "$_l")
+    _ig=${_x%%"	"*}
+    _cmd=${_x#*"	"}
+    { env_lines; echo "exec $_cmd"; } >"$RUN/$UNIT.step"
+    sh "$RUN/$UNIT.step" >>"$LOGDIR/$UNIT.log" 2>&1 </dev/null
+    _rc=$?
+    if [ "$_rc" != 0 ] && [ "$_ig" = 0 ]; then IFS=$_oldifs; return "$_rc"; fi
+    IFS='
+'
+  done
+  IFS=$_oldifs
+  return 0
+}
+
+do_start() {
+  _u=$(unit_name "$1")
+  if [ -e "$MASKED/$_u" ]; then err "$_u は無効化（mask）されています。" "$_u is masked."; return 1; fi
+  load_unit "$_u" || { err "ユニットが見つかりません: $_u" "Unit not found: $_u"; return 5; }
+  case $_u in *.service) ;; *) err "$_u: AshikaVM が動かせるのは .service だけです。" "$_u: AshikaVM can only run .service units."; return 1 ;; esac
+  running "$_u" && return 0
+  [ -n "$EXEC_START" ] || { err "$_u に ExecStart がありません。" "$_u has no ExecStart."; return 1; }
+  rm -f "$RUN/$_u.active" "$RUN/$_u.failed"
+  printf '\n--- %s start ---\n' "$(date '+%Y-%m-%d %H:%M:%S')" >>"$LOGDIR/$_u.log"
+  run_list "$EXEC_PRE" || { : >"$RUN/$_u.failed"; err "$_u の開始前の処理に失敗しました（journalctl -u $_u）。" "ExecStartPre of $_u failed (journalctl -u $_u)."; return 1; }
+
+  case $TYPE in
+    oneshot)
+      run_list "$EXEC_START" || { : >"$RUN/$_u.failed"; err "$_u が失敗しました（journalctl -u $_u）。" "$_u failed (journalctl -u $_u)."; return 1; }
+      case $REMAIN in yes | true | 1 | on) : >"$RUN/$_u.active" ;; esac
+      ;;
+    forking)
+      run_list "$EXEC_START" || { : >"$RUN/$_u.failed"; err "$_u が失敗しました（journalctl -u $_u）。" "$_u failed (journalctl -u $_u)."; return 1; }
+      _i=0
+      while [ -n "$PIDFILE" ] && [ ! -s "$PIDFILE" ] && [ $_i -lt 20 ]; do sleep 0.5 2>/dev/null || sleep 1; _i=$((_i + 1)); done
+      if [ -n "$PIDFILE" ] && [ -s "$PIDFILE" ]; then cp "$PIDFILE" "$RUN/$_u.pid"; else : >"$RUN/$_u.active"; fi
+      ;;
+    *)
+      _x=$(exec_line "$(printf '%s\n' "$EXEC_START" | head -n 1)")
+      _cmd=${_x#*"	"}
+      {
+        echo '#!/bin/sh'
+        env_lines
+        case $RESTART in
+          always | on-failure | on-abnormal | on-abort | on-watchdog)
+            # a tiny supervisor: start again after a crash (or always), until "systemctl stop"
+            echo "while :; do"
+            echo "  sh -c $(q "exec $_cmd")"
+            echo '  rc=$?'
+            echo "  [ -f $(q "$RUN/$_u.stopping") ] && exit \$rc"
+            [ "$RESTART" = always ] || echo '  [ "$rc" = 0 ] && exit 0'
+            echo "  sleep $RESTART_SEC"
+            echo "done"
+            ;;
+          *) echo "exec $_cmd" ;;
+        esac
+      } >"$RUN/$_u.run"
+      if command -v setsid >/dev/null 2>&1; then
+        setsid sh "$RUN/$_u.run" >>"$LOGDIR/$_u.log" 2>&1 </dev/null &
+      else
+        sh "$RUN/$_u.run" >>"$LOGDIR/$_u.log" 2>&1 </dev/null &
+      fi
+      echo $! >"$RUN/$_u.pid"
+      sleep 0.3 2>/dev/null || :
+      if ! kill -0 "$(pid_of "$_u")" 2>/dev/null; then
+        : >"$RUN/$_u.failed"
+        rm -f "$RUN/$_u.pid"
+        err "$_u がすぐに終了しました（journalctl -u $_u）。" "$_u exited right away (journalctl -u $_u)."
+        return 1
+      fi
+      ;;
+  esac
+  run_list "$EXEC_POST"
+  return 0
+}
+
+do_stop() {
+  _u=$(unit_name "$1")
+  load_unit "$_u" || { err "ユニットが見つかりません: $_u" "Unit not found: $_u"; return 5; }
+  running "$_u" || { rm -f "$RUN/$_u.active"; return 0; }
+  _p=$(pid_of "$_u")
+  : >"$RUN/$_u.stopping"
+  if [ -n "$EXEC_STOP" ]; then
+    MAINPID=$_p run_list "$(printf '%s\n' "$EXEC_STOP" | sed "s/\$MAINPID/$_p/g; s/\${MAINPID}/$_p/g")"
+  fi
+  if [ -n "$_p" ]; then
+    # the whole process group first (setsid made one), then the process itself
+    kill -s TERM -- "-$_p" 2>/dev/null || kill -s TERM "$_p" 2>/dev/null
+    _i=0
+    while kill -0 "$_p" 2>/dev/null && [ $_i -lt 20 ]; do sleep 0.5 2>/dev/null || sleep 1; _i=$((_i + 1)); done
+    kill -s KILL -- "-$_p" 2>/dev/null || kill -s KILL "$_p" 2>/dev/null
+  fi
+  rm -f "$RUN/$_u.pid" "$RUN/$_u.active" "$RUN/$_u.stopping"
+  printf -- '--- %s stop ---\n' "$(date '+%Y-%m-%d %H:%M:%S')" >>"$LOGDIR/$_u.log"
+  return 0
+}
+
+do_reload() {
+  _u=$(unit_name "$1")
+  load_unit "$_u" || { err "ユニットが見つかりません: $_u" "Unit not found: $_u"; return 5; }
+  if [ -n "$EXEC_RELOAD" ]; then
+    _p=$(pid_of "$_u")
+    run_list "$(printf '%s\n' "$EXEC_RELOAD" | sed "s/\$MAINPID/$_p/g; s/\${MAINPID}/$_p/g")"
+  else
+    _p=$(pid_of "$_u")
+    [ -n "$_p" ] && kill -HUP "$_p" 2>/dev/null
+  fi
+}
+
+is_enabled() { [ -e "$EN/$(unit_name "$1")" ]; }
+
+do_status() {
+  _u=$(unit_name "$1")
+  load_unit "$_u" || { err "ユニットが見つかりません: $_u" "Unit not found: $_u"; return 4; }
+  if running "$_u"; then _state="active (running)"; _dot='\033[1;32m●\033[0m'; _rc=0
+  elif [ -f "$RUN/$_u.failed" ]; then _state="failed"; _dot='\033[1;31m●\033[0m'; _rc=3
+  else _state="inactive (dead)"; _dot='○'; _rc=3; fi
+  if is_enabled "$_u"; then _en=enabled; else _en=disabled; fi
+  printf "$_dot %s - %s\n" "$_u" "${DESC:-$_u}"
+  printf '     Loaded: loaded (%s; %s)\n' "$FILE" "$_en"
+  printf '     Active: %s\n' "$_state"
+  _p=$(pid_of "$_u")
+  [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && printf '   Main PID: %s\n' "$_p"
+  if [ -f "$LOGDIR/$_u.log" ]; then echo; tail -n 10 "$LOGDIR/$_u.log"; fi
+  return $_rc
+}
+
+list_units() {
+  printf '%-40s %-10s %s\n' UNIT ACTIVE ENABLED
+  { ls "$EN" 2>/dev/null; ls "$RUN" 2>/dev/null | sed -n -e 's/\.pid$//p' -e 's/\.active$//p'; } | sort -u | while read -r _u; do
+    [ -n "$_u" ] || continue
+    if running "$_u"; then _a=active; elif [ -f "$RUN/$_u.failed" ]; then _a=failed; else _a=inactive; fi
+    if [ -e "$EN/$_u" ]; then _e=enabled; else _e=disabled; fi
+    printf '%-40s %-10s %s\n' "$_u" "$_a" "$_e"
+  done
+}
+
+list_unit_files() {
+  printf '%-48s %s\n' UNIT STATE
+  for _d in $UNIT_DIRS; do ls "$_d" 2>/dev/null; done | grep '\.service$' | sort -u | while read -r _u; do
+    if [ -e "$MASKED/$_u" ]; then _s=masked; elif [ -e "$EN/$_u" ]; then _s=enabled; else _s=disabled; fi
+    printf '%-48s %s\n' "$_u" "$_s"
+  done
+}
+
+# Start every enabled unit (at server start). Errors go to the unit's log, not the console.
+boot() {
+  for _f in "$EN"/*; do
+    [ -e "$_f" ] || continue
+    _u=${_f##*/}
+    do_start "$_u" 2>>"$LOGDIR/$_u.log" || printf '\033[1;31m[AshikaVM]\033[0m %s\n' "$(t "$_u を起動できませんでした（journalctl -u $_u）" "Could not start $_u (journalctl -u $_u)")"
+  done
+}
+
+# Stop everything that is running (at server stop), newest first.
+shutdown_all() {
+  ls -t "$RUN" 2>/dev/null | sed -n -e 's/\.pid$//p' -e 's/\.active$//p' | sort -u | while read -r _u; do
+    [ -n "$_u" ] && do_stop "$_u" >/dev/null 2>&1
+  done
+}
+
+# ---- command line ----
+ARGS=
+for _a in "$@"; do
+  case $_a in
+    -q | --quiet) QUIET=1 ;;
+    --now) NOW=1 ;;
+    --no-pager | --no-legend | --no-block | --no-ask-password | -l | --full | --system | --force | -f) ;;
+    --user | --global) err "--user（ユーザーごとのサービス）は使えません。" "--user services are not supported."; exit 1 ;;
+    --type=* | --state=* | --property=* | -p | --value | --all | -a) ;;
+    *) ARGS="$ARGS $(q "$_a")" ;;
+  esac
+done
+eval "set -- $ARGS"
+CMD=${1:-list-units}
+[ $# -gt 0 ] && shift
+
+rc=0
+case $CMD in
+  start) for u in "$@"; do do_start "$u" || rc=$?; done ;;
+  stop) for u in "$@"; do do_stop "$u" || rc=$?; done ;;
+  restart | try-restart | reload-or-restart | force-reload) for u in "$@"; do do_stop "$u"; do_start "$u" || rc=$?; done ;;
+  reload) for u in "$@"; do do_reload "$u" || rc=$?; done ;;
+  status) [ $# -gt 0 ] || { list_units; exit 0; }; for u in "$@"; do do_status "$u" || rc=$?; done ;;
+  is-active) for u in "$@"; do if running "$(unit_name "$u")"; then [ $QUIET = 1 ] || echo active; else [ $QUIET = 1 ] || echo inactive; rc=3; fi; done ;;
+  is-failed) for u in "$@"; do if [ -f "$RUN/$(unit_name "$u").failed" ]; then [ $QUIET = 1 ] || echo failed; else [ $QUIET = 1 ] || echo active; rc=1; fi; done ;;
+  is-enabled) for u in "$@"; do if is_enabled "$u"; then [ $QUIET = 1 ] || echo enabled; else [ $QUIET = 1 ] || echo disabled; rc=1; fi; done ;;
+  enable)
+    for u in "$@"; do
+      _u=$(unit_name "$u")
+      [ -n "$(unit_file "$_u")" ] || { err "ユニットが見つかりません: $_u" "Unit not found: $_u"; rc=1; continue; }
+      : >"$EN/$_u"
+      [ $QUIET = 1 ] || echo "$(t "起動時に自動で動かします: $_u" "Enabled (starts with the server): $_u")"
+      [ $NOW = 1 ] && { do_start "$_u" || rc=$?; }
+    done
+    ;;
+  disable)
+    for u in "$@"; do
+      _u=$(unit_name "$u")
+      rm -f "$EN/$_u"
+      [ $NOW = 1 ] && do_stop "$_u"
+    done
+    ;;
+  mask) for u in "$@"; do : >"$MASKED/$(unit_name "$u")"; done ;;
+  unmask) for u in "$@"; do rm -f "$MASKED/$(unit_name "$u")"; done ;;
+  cat) for u in "$@"; do f=$(unit_file "$(unit_name "$u")"); [ -n "$f" ] && { echo "# $f"; cat "$f"; } || rc=1; done ;;
+  list-units | list-jobs) list_units ;;
+  list-unit-files) list_unit_files ;;
+  daemon-reload | daemon-reexec | reset-failed | preset | revert | set-environment | unset-environment) rm -f "$RUN"/*.failed 2>/dev/null ;;
+  is-system-running) echo running ;;
+  show) : ;;
+  reboot) exec /usr/local/bin/ashikavm reboot ;;
+  poweroff | halt) exec /usr/local/bin/ashikavm poweroff ;;
+  __boot) boot ;;
+  __shutdown) shutdown_all ;;
+  *) err "AshikaVM の systemctl では使えません: $CMD" "Not supported by AshikaVM's systemctl: $CMD"; rc=1 ;;
+esac
+exit $rc

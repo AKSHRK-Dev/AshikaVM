@@ -1,0 +1,10 @@
+#!/bin/sh
+# AshikaVM image entrypoint for Pterodactyl / Pelican (Wings runs the image's entrypoint).
+# The panel passes the start command in STARTUP, with {{VARIABLE}} placeholders.
+# (The ASHIKA panel runs STARTUP itself and does not use this file.)
+cd "${HOME:-/home/container}" 2>/dev/null || cd /home/container || exit 1
+if [ -n "${STARTUP:-}" ]; then
+  cmd=$(printf '%s' "$STARTUP" | sed -e 's/{{/${/g' -e 's/}}/}/g')
+  eval "exec $cmd"
+fi
+exec /opt/ashikavm/bin/ashikavm-start

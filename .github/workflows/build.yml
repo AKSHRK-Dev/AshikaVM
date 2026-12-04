@@ -1,0 +1,99 @@
+name: build
+
+# lint -> test every distribution on amd64 and arm64 (native runners, ASHIKA-panel restrictions)
+#      -> publish ghcr.io/akshrk-dev/ashikavm (main and version tags only, after the tests pass)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck (POSIX sh, as BusyBox runs it)
+        run: shellcheck -s sh -e SC2086,SC3043 image/bin/ashikavm-start image/bin/entrypoint image/lib/*.sh image/guest/*
+      - name: shellcheck (test, bash)
+        run: shellcheck -s bash tests/smoke.sh
+      - name: egg is valid JSON
+        run: python3 -m json.tool egg-ashikavm.json >/dev/null
+
+  test:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        distro: [ubuntu, debian, alpine, archlinux, fedora, rockylinux, almalinux, centos, opensuse, oracle, amazonlinux, openeuler, voidlinux, kali, mint, devuan, alt, plamo, slackware, cachyos, busybox]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build image
+        run: docker build -t ashikavm:test .
+      - name: summary header
+        run: |
+          {
+            echo "| distro | arch | OS | first start | second start | idle memory | idle CPU | processes | packages | systemctl | ssh | backup | stop |"
+            echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: end-to-end test
+        run: bash tests/smoke.sh ashikavm:test ${{ matrix.distro }}
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build and push ${{ matrix.arch }}
+        run: |
+          docker build -t "ghcr.io/akshrk-dev/ashikavm:build-${{ matrix.arch }}" .
+          docker push "ghcr.io/akshrk-dev/ashikavm:build-${{ matrix.arch }}"
+
+  manifest:
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: multi-arch tags
+        run: |
+          img=ghcr.io/akshrk-dev/ashikavm
+          tags="-t $img:latest"
+          case "$GITHUB_REF" in refs/tags/v*) tags="$tags -t $img:${GITHUB_REF#refs/tags/v}" ;; esac
+          docker buildx imagetools create $tags "$img:build-amd64" "$img:build-arm64"
+          docker buildx imagetools inspect "$img:latest"

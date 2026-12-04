@@ -1,0 +1,23 @@
+#!/bin/sh
+# AshikaVM journalctl: shows the logs that AshikaVM's systemctl writes to /var/log/ashikavm.
+#   journalctl -u NAME [-f] [-n LINES]      one service
+#   journalctl [-f] [-n LINES]              the start-up script (boot.sh)
+LOGDIR=/var/log/ashikavm
+unit= follow=0 lines=100
+while [ $# -gt 0 ]; do
+  case $1 in
+    -u | --unit) unit=$2; shift ;;
+    --unit=*) unit=${1#--unit=} ;;
+    -f | --follow) follow=1 ;;
+    -n | --lines) lines=$2; shift ;;
+    --lines=*) lines=${1#--lines=} ;;
+    -e | --pager-end) lines=100 ;;
+    *) ;;
+  esac
+  shift
+done
+case $unit in '') file=$LOGDIR/boot.log ;; *.*) file=$LOGDIR/$unit.log ;; *) file=$LOGDIR/$unit.service.log ;; esac
+[ -f "$file" ] || { echo "-- No entries --"; exit 0; }
+case $lines in all | '+'*) lines=1000000 ;; esac
+if [ "$follow" = 1 ]; then exec tail -n "$lines" -f "$file"; fi
+exec tail -n "$lines" "$file"
