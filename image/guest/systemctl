@@ -18,7 +18,7 @@ LOGDIR=/var/log/ashikavm
 EN=/etc/ashikavm/enabled
 MASKED=/etc/ashikavm/masked
 UNIT_DIRS="/etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /lib/systemd/system /usr/lib/systemd/system"
-mkdir -p "$RUN" "$LOGDIR" "$EN" "$MASKED" 2>/dev/null
+mkdir -p "$RUN" "$LOGDIR" "$EN" "$MASKED" /etc/systemd/system 2>/dev/null
 
 t() { if [ "${AVM_LANG:-ja}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 err() { printf '%s\n' "$(t "$1" "$2")" >&2; }

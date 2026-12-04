@@ -55,7 +55,9 @@ install_os() {
 # Changes that make a normal root file system behave inside proot (fake root, no init system).
 adjust_rootfs() {
   _r=$1 _distro=$2
-  mkdir -p "$_r/dev" "$_r/proc" "$_r/sys" "$_r/tmp" "$_r/run" "$_r/root" "$_r/var/log/ashikavm" "$_r/etc/ashikavm/enabled" "$_r/usr/local/bin" "$_r/usr/sbin"
+  # /etc/systemd/system: where unit files go, also on distributions without systemd (Alpine, Void, Slackware…)
+  mkdir -p "$_r/dev" "$_r/proc" "$_r/sys" "$_r/tmp" "$_r/run" "$_r/root" "$_r/var/log/ashikavm" "$_r/etc/ashikavm/enabled" \
+    "$_r/etc/systemd/system" "$_r/usr/local/bin" "$_r/usr/sbin"
   chmod 1777 "$_r/tmp"
 
   # Networking: the container's DNS settings are copied in at every start (see start); hosts only once.

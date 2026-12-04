@@ -105,7 +105,11 @@ grep -m1 '^PM=' "$OUT"
 log "systemctl"
 send "printf '[Unit]\nDescription=AshikaVM test\n[Service]\nExecStart=/bin/sh -c \"while :; do date > /tmp/avmtest; sleep 2; done\"\nRestart=always\n' > /etc/systemd/system/avmtest.service"
 send 'systemctl enable --now avmtest >/dev/null; sleep 3; echo "SVC=$(systemctl is-active avmtest) FILE=$(test -s /tmp/avmtest && echo yes)"'
-if wait_for 'SVC=' 30 && grep -q 'SVC=active FILE=yes' "$OUT"; then R[systemctl]=ok; else R[systemctl]=FAIL; fail "systemctl service did not run"; fi
+if wait_for 'SVC=' 30 && grep -q 'SVC=active FILE=yes' "$OUT"; then R[systemctl]=ok; else
+  R[systemctl]=FAIL; fail "systemctl service did not run"
+  send 'systemctl status avmtest; echo "--- unit log"; cat /var/log/ashikavm/avmtest.service.log; ls -la /run/ashikavm /etc/ashikavm/enabled; echo DIAG-END'
+  wait_for 'DIAG-END' 30
+fi
 
 # ---------------------------------------------------------------- ashikavm commands
 log "ashikavm status / ports"
@@ -138,7 +142,11 @@ else
   R[backup]=FAIL; fail "backup"
 fi
 send 'echo "AFTER-BACKUP=$(systemctl is-active avmtest)"'
-wait_for 'AFTER-BACKUP=' 30 && grep -q 'AFTER-BACKUP=active' "$OUT" || fail "enabled service did not come back after the backup restart"
+if ! { wait_for 'AFTER-BACKUP=' 30 && grep -q 'AFTER-BACKUP=active' "$OUT"; }; then
+  fail "enabled service did not come back after the backup restart"
+  send 'systemctl status avmtest; echo "--- unit log"; tail -n 20 /var/log/ashikavm/avmtest.service.log; ls -la /run/ashikavm; echo DIAG2-END'
+  wait_for 'DIAG2-END' 30
+fi
 
 # ---------------------------------------------------------------- clean stop (^C from the panel)
 log "stop"
@@ -164,7 +172,10 @@ echo "| $DISTRO | $LXC_ARCH | ${OSNAME:-?} | ${R[install]:-} | ${R[restart]:-} |
 
 if [ ${#FAILS[@]} -gt 0 ]; then
   printf '\nFAILED:\n'; printf ' - %s\n' "${FAILS[@]}"
-  echo "--- last console output ---"; tail -n 60 "$OUT"
+  for f in "$WORK"/out.*; do
+    echo "--- console output: $f ---"
+    sed 's/\x1b\[[0-9;]*m//g' "$f" | tail -n 150
+  done
   exit 1
 fi
 echo "all checks passed"
