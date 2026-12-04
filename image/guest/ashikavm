@@ -16,12 +16,13 @@ human() { # bytes -> human readable
   awk -v b="$1" 'BEGIN { split("B KB MB GB TB", u); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i] }'
 }
 
-# Stop services, then end proot (the outside carries on with what we asked, or stops).
+# Stop services, then end the guest's first process (init): proot then ends everything else in the
+# guest and exits, and the outside carries on with what we asked (or stops).
 end_guest() {
   /usr/bin/systemctl __shutdown 2>/dev/null
-  _p=$(cat "$STATE/proot.pid" 2>/dev/null)
+  _p=$(cat /run/ashikavm/init.pid 2>/dev/null)
   [ -n "$_p" ] && kill -s TERM "$_p" 2>/dev/null
-  sleep 5
+  sleep 10
   exit 0
 }
 

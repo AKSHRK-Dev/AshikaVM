@@ -111,6 +111,11 @@ stop_guest() {
   _i=0
   while kill -0 "$_sd" 2>/dev/null && [ $_i -lt 25 ]; do sleep 1; _i=$((_i + 1)); done
   kill -TERM "$_sd" 2>/dev/null
+  # End the guest's first process so that proot ends everything else (killing proot would not).
+  _init=$(cat "$AVM_ROOTFS/run/ashikavm/init.pid" 2>/dev/null)
+  [ -n "$_init" ] && kill -TERM "$_init" 2>/dev/null
+  _i=0
+  while kill -0 "$_pid" 2>/dev/null && [ $_i -lt 10 ]; do sleep 1; _i=$((_i + 1)); done
   kill -TERM "$_pid" 2>/dev/null
 }
 

@@ -7,8 +7,13 @@
 t() { if [ "${AVM_LANG:-ja}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 
 mkdir -p /run/ashikavm /var/log/ashikavm /etc/ashikavm/enabled 2>/dev/null
+# To end the guest, this process must end: then proot ends every other process in the guest.
+# (Killing proot itself would leave the guest's processes running, still reading the console.)
+echo $$ >/run/ashikavm/init.pid
 # Nothing from the previous run is still alive: forget old process numbers.
-rm -f /run/ashikavm/*.pid /run/ashikavm/*.active /run/ashikavm/*.failed /run/ashikavm/*.stopping 2>/dev/null
+for _f in /run/ashikavm/*.pid /run/ashikavm/*.active /run/ashikavm/*.failed /run/ashikavm/*.stopping; do
+  [ "$_f" = /run/ashikavm/init.pid ] || rm -f "$_f"
+done
 
 if [ -f /etc/ashikavm/firstboot ]; then
   sh /opt/ashikavm/guest/firstboot && rm -f /etc/ashikavm/firstboot
