@@ -20,9 +20,13 @@ human() { # bytes -> human readable
 # guest and exits, and the outside carries on with what we asked (or stops).
 end_guest() {
   /usr/bin/systemctl __shutdown 2>/dev/null
+  # Services are already stopped, so init has nothing left to do: KILL cannot be ignored or delayed.
   _p=$(cat /run/ashikavm/init.pid 2>/dev/null)
-  [ -n "$_p" ] && kill -s TERM "$_p" 2>/dev/null
-  sleep 10
+  [ -n "$_p" ] && kill -s KILL "$_p" 2>/dev/null
+  sleep 5
+  # Still here: end every process we may signal (proot and the whole guest; never the container's
+  # first process, which is AshikaVM's own start script and carries on with the request).
+  kill -s KILL -1 2>/dev/null
   exit 0
 }
 
