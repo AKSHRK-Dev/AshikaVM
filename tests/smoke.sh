@@ -132,7 +132,7 @@ fi
 # ---------------------------------------------------------------- backup (restarts the guest by itself)
 log "backup"
 send 'ashikavm backup ci-test'
-if wait_for 'AshikaVM is ready' 600 2 && ls "$DATA/backups/" | grep -q '^ci-test\.tar\.'; then
+if wait_for 'AshikaVM is ready' 600 2 && compgen -G "$DATA/backups/ci-test.tar.*" >/dev/null; then
   R[backup]="ok ($(du -h "$DATA"/backups/ci-test.tar.* | cut -f1))"
 else
   R[backup]=FAIL; fail "backup"
