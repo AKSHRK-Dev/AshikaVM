@@ -54,7 +54,7 @@ load_unit() {
   UNIT=$1
   FILE=$(unit_file "$UNIT")
   [ -n "$FILE" ] || return 1
-  TYPE=simple EXEC_START= EXEC_PRE= EXEC_POST= EXEC_STOP= EXEC_RELOAD= WORKDIR= ENVS= ENVFILES= RESTART=no RESTART_SEC=1 PIDFILE= DESC= REMAIN=no
+  TYPE=simple EXEC_START='' EXEC_PRE='' EXEC_POST='' EXEC_STOP='' EXEC_RELOAD='' WORKDIR='' ENVS='' ENVFILES='' RESTART=no RESTART_SEC=1 PIDFILE='' DESC='' REMAIN=no
   _inst=
   case $UNIT in *@*.*) _inst=${UNIT#*@}; _inst=${_inst%.*} ;; esac
   _base=${UNIT%.*}

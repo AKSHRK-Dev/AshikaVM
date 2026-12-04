@@ -3,7 +3,7 @@
 #   journalctl -u NAME [-f] [-n LINES]      one service
 #   journalctl [-f] [-n LINES]              the start-up script (boot.sh)
 LOGDIR=/var/log/ashikavm
-unit= follow=0 lines=100
+unit='' follow=0 lines=100
 while [ $# -gt 0 ]; do
   case $1 in
     -u | --unit) unit=$2; shift ;;

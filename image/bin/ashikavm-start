@@ -11,9 +11,13 @@
 set -u
 
 AVM_ROOT=${ASHIKAVM_ROOT:-/opt/ashikavm}
+# shellcheck source=../lib/common.sh
 . "$AVM_ROOT/lib/common.sh"
+# shellcheck source=../lib/catalog.sh
 . "$AVM_ROOT/lib/catalog.sh"
+# shellcheck source=../lib/install.sh
 . "$AVM_ROOT/lib/install.sh"
+# shellcheck source=../lib/backup.sh
 . "$AVM_ROOT/lib/backup.sh"
 
 PROOT=${ASHIKAVM_PROOT:-$AVM_ROOT/bin/proot}

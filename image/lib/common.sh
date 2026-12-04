@@ -1,4 +1,5 @@
 # shellcheck shell=sh
+# shellcheck disable=SC2034  # the settings below are used by the files that source this one
 # AshikaVM: shared settings and helpers for the host side (runs in the container, outside the guest Linux).
 # Everything here is POSIX sh so it runs on BusyBox ash with no extra runtime (keeps memory use near zero).
 

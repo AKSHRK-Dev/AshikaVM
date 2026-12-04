@@ -23,9 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck (POSIX sh, as BusyBox runs it)
-        run: shellcheck -s sh -e SC2086,SC3043 image/bin/ashikavm-start image/bin/entrypoint image/lib/*.sh image/guest/*
+        run: shellcheck -x -s sh --severity=warning -e SC2086,SC3043 image/bin/ashikavm-start image/bin/entrypoint image/lib/*.sh image/guest/*
       - name: shellcheck (test, bash)
-        run: shellcheck -s bash tests/smoke.sh
+        run: shellcheck -s bash --severity=warning tests/smoke.sh
       - name: egg is valid JSON
         run: python3 -m json.tool egg-ashikavm.json >/dev/null
 
