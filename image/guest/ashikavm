@@ -18,12 +18,18 @@ human() { # bytes -> human readable
 
 # Stop services, then end the guest's first process (init): proot then ends everything else in the
 # guest and exits, and the outside carries on with what we asked (or stops).
+# what happens on the way down is written to /var/log/ashikavm/ashikavm.log (to find out why, if it ever hangs)
+trace() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>/var/log/ashikavm/ashikavm.log 2>/dev/null; }
+
 end_guest() {
+  trace "end_guest: stopping services"
   /usr/bin/systemctl __shutdown 2>/dev/null
+  trace "end_guest: services stopped; killing init $(cat /run/ashikavm/init.pid 2>/dev/null)"
   # Services are already stopped, so init has nothing left to do: KILL cannot be ignored or delayed.
   _p=$(cat /run/ashikavm/init.pid 2>/dev/null)
   [ -n "$_p" ] && kill -s KILL "$_p" 2>/dev/null
   sleep 5
+  trace "end_guest: guest still running after 5 s, ending every process"
   # Still here: end every process we may signal (proot and the whole guest; never the container's
   # first process, which is AshikaVM's own start script and carries on with the request).
   kill -s KILL -1 2>/dev/null
@@ -31,6 +37,7 @@ end_guest() {
 }
 
 request() {
+  trace "request: $*"
   printf '%s\n' "$*" >"$STATE/request"
   say "AshikaVM がいったん止まって作業し、終わったら自動で起動し直します。" "AshikaVM will stop, do the work, and start again by itself."
   end_guest

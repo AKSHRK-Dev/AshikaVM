@@ -140,6 +140,8 @@ if wait_for 'AshikaVM is ready' 600 2 && compgen -G "$DATA/backups/ci-test.tar.*
   R[backup]="ok ($(du -h "$DATA"/backups/ci-test.tar.* | cut -f1))"
 else
   R[backup]=FAIL; fail "backup"
+  echo "--- processes while waiting for the backup ---"; docker top "$NAME" -o pid,ppid,stat,etime,args
+  echo "--- ashikavm.log ---"; cat "$DATA/rootfs/var/log/ashikavm/ashikavm.log" 2>/dev/null
 fi
 send 'echo "AFTER-BACKUP=$(systemctl is-active avmtest)"'
 if ! { wait_for 'AFTER-BACKUP=' 30 && grep -q 'AFTER-BACKUP=active' "$OUT"; }; then

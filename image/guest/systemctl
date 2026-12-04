@@ -317,7 +317,9 @@ boot() {
 # Stop everything that is running (at server stop), newest first.
 shutdown_all() {
   ls -t "$RUN" 2>/dev/null | sed -n -e 's/\.pid$//p' -e 's/\.active$//p' | sort -u | while read -r _u; do
-    [ -n "$_u" ] && do_stop "$_u" >/dev/null 2>&1
+    case $_u in '' | init) continue ;; esac
+    printf '%s shutdown: stopping %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$_u" >>"$LOGDIR/ashikavm.log"
+    do_stop "$_u" >/dev/null 2>&1 </dev/null
   done
 }
 
