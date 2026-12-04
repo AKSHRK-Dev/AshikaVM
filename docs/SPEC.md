@@ -31,7 +31,23 @@
 - バックアップは 1 スレッドで圧縮する（サーバーの CPU の上限を超えない）。
 - イメージは Alpine + proot + GNU tar・xz・zstd・curl だけ。proot は公式のソースから自分たちでビルドする。
 
-実際のメモリと CPU は、GitHub Actions のテストの結果（ジョブの Summary の表）に、OS ごとに出る。
+## テストの結果（2026-12-04、GitHub Actions）
+
+21 種類 × amd64・arm64 の 42 通りを、ASHIKA のパネルと同じ縛り（root なし・権限なし・読み取り専用・メモリ 512MB・CPU 1）で通しで試して、すべて合格。
+
+| 項目 | 結果 |
+|---|---|
+| 待っている間の CPU | 0% |
+| 動いているプロセス | 5（起動スクリプト・proot・init・シェル・あと1つ） |
+| 待っている間のメモリ（サーバー全体） | busybox 2MB、Alpine 3MB、Void 26MB、Debian 38MB、Fedora 38MB、Ubuntu 60MB、Arch 85〜96MB、CachyOS 109MB |
+| 初回（ダウンロードと展開） | 2〜40 秒 |
+| 2 回目からの起動 | 1〜2 秒 |
+| イメージの大きさ | 約 8MB（amd64・arm64 とも） |
+
+## わかっている問題
+
+- **まれに、バックアップなどの再起動で中の Linux が自分で終わらないことがある**（42 通りのうち 1 通りくらい、OS は毎回違う）。パネルから止め直せば進む。原因を調べるため、終わるまでの流れを `/var/log/ashikavm/ashikavm.log` に残すようにした。最新のテストでは起きなかった。
+- **SSH**: dropbear がパッケージにない OS（Rocky・Alma・CentOS・Oracle・openEuler・ALT・Plamo・Slackware・busybox）では `ashikavm ssh on` が使えない（EPEL などを足せば入る）。Ubuntu・Debian・Fedora・Arch・Alpine・Void・Kali などは使える。
 
 ## できないこと（proot の限り）
 
