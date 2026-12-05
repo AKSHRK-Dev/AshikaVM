@@ -386,10 +386,10 @@ index 0000000..d54b7d4
 +    [452] = PR_fchmodat2,
 +};
 diff --git a/src/tracee/reg.c b/src/tracee/reg.c
-index 8f61626..97cdd9c 100644
+index 8f61626..d79d956 100644
 --- a/src/tracee/reg.c
 +++ b/src/tracee/reg.c
-@@ -34,10 +34,48 @@
+@@ -34,10 +34,46 @@
  
  #include "arch.h"
  
@@ -399,9 +399,7 @@ index 8f61626..97cdd9c 100644
  #endif
  
 +#if defined(ARCH_RISCV64)
-+#if defined(__GLIBC__)
-+#include <asm/ptrace.h>		/* struct user_regs_struct (not in glibc's sys/user.h) */
-+#endif
++#include <asm/ptrace.h>		/* struct user_regs_struct (not in the C library on RISC-V) */
 +
 +/* PTRACE_GET_SYSCALL_INFO (Linux 5.3) and PTRACE_SET_SYSCALL_INFO (Linux 6.16).
 + * Defined here so that older kernel headers are enough to build.  */
@@ -439,7 +437,7 @@ index 8f61626..97cdd9c 100644
  #include "syscall/sysnum.h"
  #include "tracee/reg.h"
  #include "tracee/abi.h"
-@@ -131,6 +169,25 @@ static off_t reg_offset[] = {
+@@ -131,6 +167,25 @@ static off_t reg_offset[] = {
      [USERARG_1] = USER_REGS_OFFSET(regs[0]),
  };
  
@@ -465,7 +463,7 @@ index 8f61626..97cdd9c 100644
  #elif defined(ARCH_X86)
  
  static off_t reg_offset[] = {
-@@ -260,6 +317,31 @@ int fetch_regs(Tracee *tracee)
+@@ -260,6 +315,31 @@ int fetch_regs(Tracee *tracee)
      regs.iov_len = sizeof(tracee->_regs[CURRENT]);
  
      status = ptrace(PTRACE_GETREGSET, tracee->pid, NT_PRSTATUS, &regs);
@@ -497,7 +495,7 @@ index 8f61626..97cdd9c 100644
  #else
      status =
  	ptrace(PTRACE_GETREGS, tracee->pid, NULL, &tracee->_regs[CURRENT]);
-@@ -330,6 +412,45 @@ int push_regs(Tracee *tracee)
+@@ -330,6 +410,45 @@ int push_regs(Tracee *tracee)
  	regs.iov_len = sizeof(tracee->_regs[CURRENT]);
  
  	status = ptrace(PTRACE_SETREGSET, tracee->pid, NT_PRSTATUS, &regs);
@@ -544,10 +542,23 @@ index 8f61626..97cdd9c 100644
  #if defined(ARCH_ARM_EABI)
  	/* On ARM, a special ptrace request is required to
 diff --git a/src/tracee/tracee.h b/src/tracee/tracee.h
-index e9966c1..e400cd7 100644
+index e9966c1..b056381 100644
 --- a/src/tracee/tracee.h
 +++ b/src/tracee/tracee.h
-@@ -160,6 +160,14 @@ typedef struct tracee {
+@@ -32,6 +32,12 @@
+ #include <stdint.h>		/* *int*_t, */
+ #include <sys/wait.h>		/* __WAIT_* */
+ #include "arch.h"		/* word_t, user_regs_struct, */
++
++#if defined(ARCH_RISCV64)
++/* Neither musl nor glibc define struct user_regs_struct on RISC-V: it comes
++ * from the kernel headers.  */
++#include <asm/ptrace.h>
++#endif
+ #include "compat.h"
+ 
+ #if defined(__GLIBC__)
+@@ -160,6 +166,14 @@ typedef struct tracee {
      bool _regs_were_changed;
      bool restore_original_regs;
  
