@@ -31,6 +31,7 @@ curl -fsSL -o "$WORK/SHA256SUMS" "$BASE/SHA256SUMS"
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/$IMG" "$WORK/disk.qcow2" 30G
 
 # The kernel is booted directly (no U-Boot); Ubuntu 25.10+ is built for RVA23, hence -cpu rva23s64 (QEMU 10+).
+# fw_dynamic, not fw_jump: fw_jump moves the device tree to 32 MB past the kernel, inside this 48 MB kernel.
 log "kernel and initrd (checked against the published SHA256SUMS)"
 KBASE=$BASE/unpacked
 KER=resolute-server-cloudimg-riscv64-vmlinuz-generic
@@ -72,7 +73,7 @@ cloud-localds "$WORK/seed.img" "$WORK/user-data" "$WORK/meta-data"
 
 log "boot (emulated, takes a few minutes)"
 qemu-system-riscv64 -machine virt -cpu rva23s64 -smp 4 -m 6G -display none \
-  -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin \
+  -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin \
   -kernel "$WORK/Image" -initrd "$WORK/$INI" \
   -append "root=LABEL=cloudimg-rootfs ro console=ttyS0 earlycon=sbi" \
   -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \

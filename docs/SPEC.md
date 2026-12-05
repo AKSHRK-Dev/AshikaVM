@@ -56,7 +56,7 @@
 
 ## わかっている問題
 
-- **まれに、バックアップなどの再起動で中の Linux が自分で終わらないことがある**（42 通りのうち 1 通りくらい、OS は毎回違う）。パネルから止め直せば進む。原因を調べるため、終わるまでの流れを `/var/log/ashikavm/ashikavm.log` に残すようにした。最新のテストでは起きなかった。
+- 以前は、バックアップなどの再起動で中の Linux がまれに終わらないことがあった（proot が止めたままの処理を待ち続けていた）。今は外側（起動スクリプト）が proot の下の処理を全部終わらせるので起きない（直したあと 42 通りを 4 回続けて合格）。
 - **SSH**: dropbear がパッケージにない OS（Rocky・Alma・CentOS・Oracle・openEuler・ALT・Plamo・Slackware・busybox）では `ashikavm ssh on` が使えない（EPEL などを足せば入る）。Ubuntu・Debian・Fedora・Arch・Alpine・Void・Kali などは使える。
 
 ## できないこと（proot の限り）
