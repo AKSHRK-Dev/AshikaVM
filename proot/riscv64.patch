@@ -78,6 +78,104 @@ index 86bd481..47b1339 100644
  #endif
  				     "/lib64:/usr/lib64:/usr/local/lib64"
  				     ":/lib:/usr/lib:/usr/local/lib");
+diff --git a/src/loader/assembly-riscv64.h b/src/loader/assembly-riscv64.h
+new file mode 100644
+index 0000000..184e224
+--- /dev/null
++++ b/src/loader/assembly-riscv64.h
+@@ -0,0 +1,92 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * RISC-V 64-bit loader support (AshikaVM port, based on proot-me/proot#375).
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
++ * 02110-1301 USA.
++ */
++
++/* Start the program: restore the initial stack pointer, clear rtld_fini (a0)
++ * and jump.  One asm statement, with a0 declared as clobbered, so that the
++ * compiler can never keep the destination in a0.  */
++#define BRANCH(stack_pointer, destination) do {			\
++	asm volatile (						\
++		"mv sp, %0				\n\t"	\
++		"li a0, 0				\n\t"	\
++		"jr %1					\n"	\
++		: /* no output */				\
++		: "r" (stack_pointer), "r" (destination)	\
++		: "memory", "a0");				\
++	__builtin_unreachable();				\
++	} while (0)
++
++#define PREPARE_ARGS_1(arg1_)				\
++	register word_t arg1 asm("a0") = arg1_;		\
++
++#define PREPARE_ARGS_3(arg1_, arg2_, arg3_)		\
++	PREPARE_ARGS_1(arg1_)				\
++	register word_t arg2 asm("a1") = arg2_;		\
++	register word_t arg3 asm("a2") = arg3_;		\
++
++#define PREPARE_ARGS_4(arg1_, arg2_, arg3_, arg4_)	\
++	PREPARE_ARGS_3(arg1_, arg2_, arg3_)		\
++	register word_t arg4 asm("a3") = arg4_;		\
++
++#define PREPARE_ARGS_6(arg1_, arg2_, arg3_, arg4_, arg5_, arg6_)	\
++	PREPARE_ARGS_4(arg1_, arg2_, arg3_, arg4_)			\
++	register word_t arg5 asm("a4") = arg5_;				\
++	register word_t arg6 asm("a5") = arg6_;
++
++#define OUTPUT_CONTRAINTS_1			\
++	"r" (arg1)
++
++#define OUTPUT_CONTRAINTS_3			\
++	OUTPUT_CONTRAINTS_1,			\
++	"r" (arg2), "r" (arg3)
++
++#define OUTPUT_CONTRAINTS_4			\
++	OUTPUT_CONTRAINTS_3,			\
++	"r" (arg4)
++
++#define OUTPUT_CONTRAINTS_6				\
++	OUTPUT_CONTRAINTS_4,				\
++	"r" (arg5), "r" (arg6)
++
++/* System call: number in a7, arguments in a0..a5, result in a0.  The kernel
++ * preserves every other register.  */
++#define SYSCALL(number_, nb_args, args...)				\
++	({								\
++		register word_t number asm("a7") = number_;		\
++		register word_t result asm("a0");			\
++		PREPARE_ARGS_##nb_args(args)				\
++			asm volatile (					\
++				"ecall				\n\t"	\
++				: "=r" (result)				\
++				: "r" (number),				\
++				OUTPUT_CONTRAINTS_##nb_args		\
++				: "memory");				\
++			result;						\
++	})
++
++/* Generic Linux system call numbers (asm-generic/unistd.h).  */
++#define OPENAT	56
++#define CLOSE	57
++#define MMAP	222
++#define EXECVE	221
++#define EXIT	93
++#define PRCTL   167
++#define MPROTECT 226
 diff --git a/src/loader/loader.c b/src/loader/loader.c
 index edbd12a..716ebd7 100644
 --- a/src/loader/loader.c
