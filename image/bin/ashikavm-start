@@ -101,8 +101,36 @@ in_guest() {
     "$@"
 }
 
+# Every process proot traces (the guest's processes, whoever their parent is now).
+traced_by() {
+  for _s in /proc/[0-9]*/status; do
+    [ "$(sed -n 's/^TracerPid:[[:space:]]*//p' "$_s" 2>/dev/null)" = "$1" ] || continue
+    _s=${_s#/proc/}
+    echo "${_s%/status}"
+  done
+}
+
+# End the guest (its services already stopped). Runs here, outside proot: a process inside the
+# guest cannot reliably end proot's other tracees, and must never signal processes out here.
+finish_guest() {
+  [ -n "${_pid:-}" ] && kill -0 "$_pid" 2>/dev/null || return 0
+  # Ending the guest's first process makes proot (--kill-on-exit) end the rest.
+  _init=$(cat "$AVM_ROOTFS/run/ashikavm/init.pid" 2>/dev/null)
+  if [ -n "$_init" ] && traced_by "$_pid" | grep -qx "$_init"; then kill -KILL "$_init" 2>/dev/null; fi
+  _i=0
+  while kill -0 "$_pid" 2>/dev/null && [ $_i -lt 5 ]; do sleep 1; _i=$((_i + 1)); done
+  # proot can wait forever on a process it has stopped: end every one of them from here.
+  _i=0
+  while kill -0 "$_pid" 2>/dev/null && [ $_i -lt 5 ]; do
+    for _g in $(traced_by "$_pid"); do kill -KILL "$_g" 2>/dev/null; done
+    sleep 1
+    _i=$((_i + 1))
+  done
+  kill -KILL "$_pid" 2>/dev/null
+}
+
 # Stopping the server (^C from the panel, or a stop signal): stop the services cleanly first
-# (databases get to write their files), then end proot, which ends everything left in the guest.
+# (databases get to write their files), then end the guest.
 stop_guest() {
   [ -n "${_pid:-}" ] && kill -0 "$_pid" 2>/dev/null || return 0
   say "サービスを止めています…" "Stopping services…"
@@ -111,12 +139,8 @@ stop_guest() {
   _i=0
   while kill -0 "$_sd" 2>/dev/null && [ $_i -lt 25 ]; do sleep 1; _i=$((_i + 1)); done
   kill -TERM "$_sd" 2>/dev/null
-  # End the guest's first process so that proot ends everything else (killing proot would not).
-  _init=$(cat "$AVM_ROOTFS/run/ashikavm/init.pid" 2>/dev/null)
-  [ -n "$_init" ] && kill -KILL "$_init" 2>/dev/null
-  _i=0
-  while kill -0 "$_pid" 2>/dev/null && [ $_i -lt 10 ]; do sleep 1; _i=$((_i + 1)); done
-  kill -KILL "$_pid" 2>/dev/null
+  for _g in $(traced_by "$_sd"); do kill -KILL "$_g" 2>/dev/null; done
+  finish_guest
 }
 
 run_guest() {
@@ -126,14 +150,17 @@ run_guest() {
   in_guest /bin/sh /opt/ashikavm/guest/init <&3 &
   _pid=$!
   echo "$_pid" >"$AVM_STATE/proot.pid"
+  # The guest's `ashikavm` sends USR1 once it has stopped its services (backup, reboot, ...).
+  echo "$$" >"$AVM_STATE/host.pid"
   trap 'stop_guest' TERM INT HUP
+  trap 'finish_guest' USR1
   _rc=0
   while kill -0 "$_pid" 2>/dev/null; do
     wait "$_pid"
     _rc=$?
   done
-  trap - TERM INT HUP
-  rm -f "$AVM_STATE/proot.pid"
+  trap - TERM INT HUP USR1
+  rm -f "$AVM_STATE/proot.pid" "$AVM_STATE/host.pid"
   return "$_rc"
 }
 

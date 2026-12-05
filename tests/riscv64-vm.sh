@@ -18,13 +18,43 @@ log() { printf '\n==> %s\n' "$*"; }
 
 log "packages"
 sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-misc opensbi u-boot-qemu cloud-image-utils qemu-utils >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-misc opensbi cloud-image-utils qemu-utils zstd >/dev/null
 
 log "Ubuntu riscv64 cloud image (checked against the published SHA256SUMS)"
 curl -fsSL -o "$WORK/$IMG" "$BASE/$IMG"
 curl -fsSL -o "$WORK/SHA256SUMS" "$BASE/SHA256SUMS"
 (cd "$WORK" && grep " \*$IMG\$" SHA256SUMS | sha256sum -c -)
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/$IMG" "$WORK/disk.qcow2" 30G
+
+# The kernel is booted directly: U-Boot from the runner's Ubuntu stalls while looking for the disk.
+log "kernel and initrd (checked against the published SHA256SUMS)"
+KBASE=$BASE/unpacked
+KER=resolute-server-cloudimg-riscv64-vmlinuz-generic
+INI=resolute-server-cloudimg-riscv64-initrd-generic
+curl -fsSL -o "$WORK/$KER" "$KBASE/$KER"
+curl -fsSL -o "$WORK/$INI" "$KBASE/$INI"
+curl -fsSL -o "$WORK/SHA256SUMS.unpacked" "$KBASE/SHA256SUMS"
+(cd "$WORK" && grep -E " \*($KER|$INI)\$" SHA256SUMS.unpacked | sha256sum -c -)
+# QEMU needs the plain Image: unpack a gzip file or an EFI zboot image.
+k=$WORK/$KER
+if [ "$(head -c 2 "$k" | od -An -tx1 | tr -d ' ')" = 1f8b ]; then
+  gunzip -c "$k" >"$WORK/Image"
+elif [ "$(dd if="$k" bs=1 skip=4 count=4 2>/dev/null)" = zimg ]; then
+  off=$(od -An -tu4 -j8 -N4 "$k" | tr -d ' ')
+  size=$(od -An -tu4 -j12 -N4 "$k" | tr -d ' ')
+  comp=$(dd if="$k" bs=1 skip=24 count=32 2>/dev/null | tr -d '\0')
+  case $comp in
+    gzip) dec=(gunzip -c) ;;
+    zstd22 | zstd) dec=(zstd -dc) ;;
+    xz) dec=(xz -dc) ;;
+    lzma) dec=(xz --format=lzma -dc) ;;
+    *) echo "unknown zboot compression: $comp"; exit 1 ;;
+  esac
+  tail -c +"$((off + 1))" "$k" | head -c "$size" | "${dec[@]}" >"$WORK/Image"
+else
+  cp "$k" "$WORK/Image"
+fi
+file "$WORK/Image" || true
 
 ssh-keygen -q -t ed25519 -N '' -f "$WORK/vmkey"
 cat >"$WORK/user-data" <<EOF
@@ -39,7 +69,8 @@ cloud-localds "$WORK/seed.img" "$WORK/user-data" "$WORK/meta-data"
 log "boot (emulated, takes a few minutes)"
 qemu-system-riscv64 -machine virt -cpu rv64 -smp 4 -m 6G -display none \
   -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin \
-  -kernel /usr/lib/u-boot/qemu-riscv64_smode/uboot.elf \
+  -kernel "$WORK/Image" -initrd "$WORK/$INI" \
+  -append "root=LABEL=cloudimg-rootfs ro console=ttyS0" \
   -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \
   -drive if=virtio,format=raw,file="$WORK/seed.img" \
   -device virtio-rng-pci \
@@ -49,9 +80,9 @@ QEMU=$!
 trap 'kill $QEMU 2>/dev/null || true' EXIT
 
 SSH=(ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o ServerAliveInterval=30 -i "$WORK/vmkey" -p 2222 ubuntu@127.0.0.1)
-for i in $(seq 1 180); do
+for i in $(seq 1 270); do
   if "${SSH[@]}" true 2>/dev/null; then break; fi
-  if [ "$i" = 180 ]; then echo "the VM did not come up"; tail -n 50 "$WORK/console.log"; exit 1; fi
+  if [ "$i" = 270 ]; then echo "the VM did not come up"; tail -n 50 "$WORK/console.log"; exit 1; fi
   sleep 10
 done
 "${SSH[@]}" 'uname -a; nproc; free -m | head -2'

@@ -100,6 +100,8 @@ if wait_for 'PKG-OK\|PKG-FAIL\|PKG-SKIP' 600; then
   if grep -q PKG-OK "$OUT"; then R[pkg]=ok; elif grep -q PKG-SKIP "$OUT"; then R[pkg]=skip; else R[pkg]=FAIL; fail "package install failed"; fi
 else
   R[pkg]=FAIL; fail "package install timed out"
+  echo "--- processes while waiting for the package manager ---"; docker top "$NAME" -o pid,ppid,stat,wchan:24,etime,args
+  echo "--- /tmp/pkg.log ---"; tail -n 30 "$DATA/rootfs/tmp/pkg.log" 2>/dev/null
 fi
 grep -m1 '^PM=' "$OUT"
 
@@ -142,7 +144,7 @@ if wait_for 'AshikaVM is ready' 600 2 && compgen -G "$DATA/backups/ci-test.tar.*
   R[backup]="ok ($(du -h "$DATA"/backups/ci-test.tar.* | cut -f1))"
 else
   R[backup]=FAIL; fail "backup"
-  echo "--- processes while waiting for the backup ---"; docker top "$NAME" -o pid,ppid,stat,etime,args
+  echo "--- processes while waiting for the backup ---"; docker top "$NAME" -o pid,ppid,stat,wchan:24,etime,args
   echo "--- ashikavm.log ---"; cat "$DATA/rootfs/var/log/ashikavm/ashikavm.log" 2>/dev/null
 fi
 send 'echo "AFTER-BACKUP=$(systemctl is-active avmtest)"'
