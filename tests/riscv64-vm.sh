@@ -26,7 +26,7 @@ curl -fsSL -o "$WORK/SHA256SUMS" "$BASE/SHA256SUMS"
 (cd "$WORK" && grep " \*$IMG\$" SHA256SUMS | sha256sum -c -)
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/$IMG" "$WORK/disk.qcow2" 30G
 
-# The kernel is booted directly: U-Boot from the runner's Ubuntu stalls while looking for the disk.
+# The kernel is booted directly (no U-Boot); Ubuntu 25.10+ is built for RVA23, hence -cpu rva23s64 (QEMU 10+).
 log "kernel and initrd (checked against the published SHA256SUMS)"
 KBASE=$BASE/unpacked
 KER=resolute-server-cloudimg-riscv64-vmlinuz-generic
@@ -67,7 +67,7 @@ printf 'instance-id: ashikavm-riscv64\nlocal-hostname: ashikavm-riscv64\n' >"$WO
 cloud-localds "$WORK/seed.img" "$WORK/user-data" "$WORK/meta-data"
 
 log "boot (emulated, takes a few minutes)"
-qemu-system-riscv64 -machine virt -cpu rv64 -smp 4 -m 6G -display none \
+qemu-system-riscv64 -machine virt -cpu rva23s64 -smp 4 -m 6G -display none \
   -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin \
   -kernel "$WORK/Image" -initrd "$WORK/$INI" \
   -append "root=LABEL=cloudimg-rootfs ro console=ttyS0" \
