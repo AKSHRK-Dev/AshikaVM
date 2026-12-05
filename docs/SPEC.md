@@ -85,4 +85,5 @@
 - `tests/smoke.sh` … 1 つの OS を、ASHIKA のパネルと同じ縛りで通しで試す
 - `proot/riscv64.patch` … proot の RISC-V 対応（riscv64 のときだけ当てる）
 - `tests/riscv64-vm.sh` … RISC-V の仮想マシンの中で smoke.sh を動かす
+- `branding/` … BuiltByBit などに載せる画像（カバー 2048×1024・バナー・アイコン、2 倍サイズつき）。`cover.html` が元で、`?v=cover|banner|icon` で切り替えて書き出す
 - `.github/workflows/build.yml` … lint → 21 種類 × amd64・arm64 のテスト・riscv64 の仮想マシンでのテスト → イメージの公開
