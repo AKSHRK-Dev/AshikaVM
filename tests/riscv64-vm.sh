@@ -74,7 +74,7 @@ log "boot (emulated, takes a few minutes)"
 qemu-system-riscv64 -machine virt -cpu rva23s64 -smp 4 -m 6G -display none \
   -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin \
   -kernel "$WORK/Image" -initrd "$WORK/$INI" \
-  -append "root=LABEL=cloudimg-rootfs ro console=ttyS0" \
+  -append "root=LABEL=cloudimg-rootfs ro console=ttyS0 earlycon=sbi" \
   -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \
   -drive if=virtio,format=raw,file="$WORK/seed.img" \
   -device virtio-rng-pci \
@@ -88,6 +88,7 @@ for i in $(seq 1 270); do
   if "${SSH[@]}" true 2>/dev/null; then break; fi
   if ! kill -0 "$QEMU" 2>/dev/null; then echo "QEMU exited"; tail -n 50 "$WORK/console.log" 2>/dev/null; exit 1; fi
   if [ "$i" = 270 ]; then echo "the VM did not come up"; tail -n 50 "$WORK/console.log"; exit 1; fi
+  if [ $((i % 30)) = 0 ]; then echo "--- console after $((i / 6)) min ---"; tail -n 5 "$WORK/console.log" 2>/dev/null; fi
   sleep 10
 done
 "${SSH[@]}" 'uname -a; nproc; free -m | head -2'
