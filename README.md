@@ -5,7 +5,7 @@ Pterodactyl・Pelican・ASHIKA のサーバーの中で、Ubuntu・Debian・Alpi
 - **特別な権限は要りません。** root ではないコンテナ・権限をすべて外したコンテナ・読み取り専用のイメージ（ASHIKA のパネルの条件）でも動きます。
 - **軽さを最優先にしています。** 動き続けるのは、小さな起動スクリプト（BusyBox の sh）と proot だけです。待っている間は CPU をほとんど使いません。
 - **OS は公式のイメージから入れます。** [images.linuxcontainers.org](https://images.linuxcontainers.org)（LXC・Incus の公式）から、チェックサムを確かめてから展開します。新しいバージョンも自動で選べるようになります。
-- **amd64 と arm64** に対応しています。
+- **amd64 と arm64** に対応しています。**riscv64 は試験版**です（Linux 6.16 以上が必要）。
 
 > English summary below.
 

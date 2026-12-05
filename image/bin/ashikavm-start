@@ -137,8 +137,23 @@ run_guest() {
   return "$_rc"
 }
 
+# RISC-V: experimental. proot changes system call arguments there with PTRACE_SET_SYSCALL_INFO,
+# which only exists since Linux 6.16.
+check_riscv() {
+  [ "$(avm_arch)" = riscv64 ] || return 0
+  _kv=$(uname -r)
+  _maj=${_kv%%.*}
+  _min=${_kv#*.}
+  _min=${_min%%[!0-9]*}
+  if [ "${_maj:-0}" -lt 6 ] || { [ "$_maj" -eq 6 ] && [ "${_min:-0}" -lt 16 ]; }; then
+    die "RISC-V では Linux 6.16 以上が必要です（このサーバーは $_kv）。" "RISC-V needs Linux 6.16 or newer (this server runs $_kv)."
+  fi
+  warn "RISC-V 版は試験版です。" "The RISC-V version is experimental."
+}
+
 banner
 [ -x "$PROOT" ] || die "proot が見つかりません: $PROOT" "proot not found: $PROOT"
+check_riscv
 handle_request
 
 if [ ! -f "$AVM_STATE/os" ] || [ ! -d "$AVM_ROOTFS" ]; then

@@ -10,8 +10,10 @@ set -uo pipefail
 
 IMAGE=$1
 DISTRO=$2
+# Slow machines (the emulated RISC-V test) multiply every wait by this
+SCALE=${TIME_SCALE:-1}
 ARCH=$(uname -m)
-case $ARCH in x86_64) LXC_ARCH=amd64 ;; aarch64) LXC_ARCH=arm64 ;; *) LXC_ARCH=$ARCH ;; esac
+case $ARCH in x86_64) LXC_ARCH=amd64 ;; aarch64) LXC_ARCH=arm64 ;; riscv64) LXC_ARCH=riscv64 ;; *) LXC_ARCH=$ARCH ;; esac
 
 WORK=$(mktemp -d)
 DATA=$WORK/data
@@ -52,7 +54,7 @@ start() {
 send() { printf '%s\n' "$*" >&9; }
 # wait_for PATTERN SECONDS [COUNT]  -> waits until PATTERN appears COUNT times in the current output
 wait_for() {
-  local pat=$1 secs=$2 count=${3:-1} i=0
+  local pat=$1 secs=$(($2 * SCALE)) count=${3:-1} i=0
   while [ "$i" -lt "$secs" ]; do
     [ "$(grep -c -- "$pat" "$OUT" 2>/dev/null)" -ge "$count" ] && return 0
     if ! kill -0 "$DOCKER_PID" 2>/dev/null; then return 1; fi
@@ -64,9 +66,9 @@ wait_for() {
 stop_container() {
   docker kill --signal INT "$NAME" >/dev/null 2>&1
   local i=0
-  while kill -0 "$DOCKER_PID" 2>/dev/null && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+  while kill -0 "$DOCKER_PID" 2>/dev/null && [ $i -lt $((60 * SCALE)) ]; do sleep 1; i=$((i + 1)); done
   exec 9>&-
-  [ $i -lt 60 ]
+  [ $i -lt $((60 * SCALE)) ]
 }
 
 # ---------------------------------------------------------------- first start (download + install)

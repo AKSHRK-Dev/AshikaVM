@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# AshikaVM RISC-V test: boots Ubuntu 26.04 (riscv64, Linux 7.x) in a full-system QEMU virtual machine
+# on an x86 GitHub runner, installs Docker in it, loads the riscv64 AshikaVM image and runs
+# tests/smoke.sh inside, with the same container restrictions as on amd64/arm64.
+# (User-mode QEMU cannot be used: it does not support ptrace, which proot needs.)
+#
+#   tests/riscv64-vm.sh IMAGE_TAR DISTRO...
+set -euo pipefail
+
+IMAGE_TAR=$1
+shift
+DISTROS=("$@")
+WORK=$(mktemp -d)
+BASE=https://cloud-images.ubuntu.com/resolute/current
+IMG=resolute-server-cloudimg-riscv64.img
+
+log() { printf '\n==> %s\n' "$*"; }
+
+log "packages"
+sudo apt-get update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-misc opensbi u-boot-qemu cloud-image-utils qemu-utils >/dev/null
+
+log "Ubuntu riscv64 cloud image (checked against the published SHA256SUMS)"
+curl -fsSL -o "$WORK/$IMG" "$BASE/$IMG"
+curl -fsSL -o "$WORK/SHA256SUMS" "$BASE/SHA256SUMS"
+(cd "$WORK" && grep " \*$IMG\$" SHA256SUMS | sha256sum -c -)
+qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/$IMG" "$WORK/disk.qcow2" 30G
+
+ssh-keygen -q -t ed25519 -N '' -f "$WORK/vmkey"
+cat >"$WORK/user-data" <<EOF
+#cloud-config
+ssh_authorized_keys:
+  - $(cat "$WORK/vmkey.pub")
+package_update: false
+EOF
+printf 'instance-id: ashikavm-riscv64\nlocal-hostname: ashikavm-riscv64\n' >"$WORK/meta-data"
+cloud-localds "$WORK/seed.img" "$WORK/user-data" "$WORK/meta-data"
+
+log "boot (emulated, takes a few minutes)"
+qemu-system-riscv64 -machine virt -cpu rv64 -smp 4 -m 6G -display none \
+  -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin \
+  -kernel /usr/lib/u-boot/qemu-riscv64_smode/uboot.elf \
+  -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \
+  -drive if=virtio,format=raw,file="$WORK/seed.img" \
+  -device virtio-rng-pci \
+  -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=net0 \
+  -serial file:"$WORK/console.log" &
+QEMU=$!
+trap 'kill $QEMU 2>/dev/null || true' EXIT
+
+SSH=(ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o ServerAliveInterval=30 -i "$WORK/vmkey" -p 2222 ubuntu@127.0.0.1)
+for i in $(seq 1 180); do
+  if "${SSH[@]}" true 2>/dev/null; then break; fi
+  if [ "$i" = 180 ]; then echo "the VM did not come up"; tail -n 50 "$WORK/console.log"; exit 1; fi
+  sleep 10
+done
+"${SSH[@]}" 'uname -a; nproc; free -m | head -2'
+
+log "docker in the VM"
+"${SSH[@]}" 'sudo cloud-init status --wait >/dev/null 2>&1; sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null && sudo docker version --format "{{.Server.Version}}"'
+
+log "load the riscv64 image"
+scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/vmkey" -P 2222 "$IMAGE_TAR" tests/smoke.sh ubuntu@127.0.0.1:
+"${SSH[@]}" "sudo docker load -i $(basename "$IMAGE_TAR") | tail -n 1"
+
+rc=0
+for d in "${DISTROS[@]}"; do
+  log "smoke test: $d"
+  if "${SSH[@]}" "sudo TIME_SCALE=6 bash smoke.sh ashikavm:riscv64 $d" | tee "$WORK/out-$d.txt"; then :; else rc=1; fi
+  grep '^| ' "$WORK/out-$d.txt" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+done
+exit $rc

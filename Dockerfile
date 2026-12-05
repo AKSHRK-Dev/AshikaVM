@@ -9,6 +9,10 @@ FROM alpine:${ALPINE_VERSION} AS proot
 ARG PROOT_VERSION=v5.5.0
 RUN apk add --no-cache build-base linux-headers bsd-compat-headers talloc-dev pkgconf git
 RUN git clone --depth 1 --branch "${PROOT_VERSION}" https://github.com/proot-me/proot.git /src
+# RISC-V is not in the official proot yet: apply AshikaVM's port (proot/riscv64.patch) for riscv64 only.
+# amd64 and arm64 use the official source unchanged.
+COPY proot/ /patches/
+RUN if [ "$(uname -m)" = riscv64 ]; then git -C /src apply /patches/riscv64.patch; fi
 WORKDIR /src/src
 RUN make -j"$(nproc)" WITHOUT_PYTHON=1 proot \
  && strip proot \

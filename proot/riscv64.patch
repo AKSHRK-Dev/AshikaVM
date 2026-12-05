@@ -1,0 +1,564 @@
+AshikaVM: RISC-V 64-bit support for proot v5.5.0 (experimental).
+
+Based on proot-me/proot#375 (Jer6y), reworked:
+ - detect RV64 with __riscv_xlen (not __riscv_flen);
+ - reuse the arm64 system call table (the numbering is the generic one on both);
+ - loader BRANCH() as one asm statement with a0 clobbered;
+ - system call arguments are read with PTRACE_GET_SYSCALL_INFO and written with
+   PTRACE_SET_SYSCALL_INFO (Linux 6.16+): at syscall entry the register set holds
+   -ENOSYS in a0 and the first argument lives in orig_a0, which ptrace's register
+   set can neither read nor write. No kernel patch needed;
+ - normal optimisation flags (the PR's -O0 was a symptom of the kernel issue).
+
+diff --git a/src/arch.h b/src/arch.h
+index 3df70b3..d034a8b 100644
+--- a/src/arch.h
++++ b/src/arch.h
+@@ -38,7 +38,7 @@ typedef unsigned char byte_t;
+ #define OFFSETOF_STATX_UID 20
+ #define OFFSETOF_STATX_GID 24
+ 
+-#if !defined(ARCH_X86_64) && !defined(ARCH_ARM_EABI) && !defined(ARCH_X86) && !defined(ARCH_SH4)
++#if !defined(ARCH_X86_64) && !defined(ARCH_ARM_EABI) && !defined(ARCH_X86) && !defined(ARCH_SH4) && !defined(ARCH_RISCV64)
+ #if defined(__x86_64__)
+ #define ARCH_X86_64 1
+ #elif defined(__ARM_EABI__)
+@@ -51,6 +51,8 @@ typedef unsigned char byte_t;
+ #define ARCH_X86 1
+ #elif defined(__SH4__)
+ #define ARCH_SH4 1
++#elif defined(__riscv) && __riscv_xlen == 64
++#define ARCH_RISCV64 1
+ #else
+ #error "Unsupported architecture"
+ #endif
+@@ -132,6 +134,32 @@ typedef unsigned char byte_t;
+ #define EXEC_PIC_ADDRESS   0x3000000000
+ #define INTERP_PIC_ADDRESS 0x3f00000000
+ 
++#elif defined(ARCH_RISCV64)
++
++/* RISC-V 64-bit (AshikaVM port, based on proot-me/proot#375).  The system call
++ * numbers are the generic ones, the same as on arm64.  */
++#define SYSNUMS_HEADER1 "syscall/sysnums-riscv64.h"
++#define SYSNUMS_ABI1    sysnums_riscv64
++
++#define SYSTRAP_SIZE 4
++
++#ifndef AUDIT_ARCH_RISCV64
++#define AUDIT_ARCH_RISCV64 (EM_RISCV | __AUDIT_ARCH_64BIT | __AUDIT_ARCH_LE)
++#endif
++
++#define SECCOMP_ARCHS { { .value = AUDIT_ARCH_RISCV64, .nb_abis = 1, .abis = { ABI_DEFAULT } } }
++
++#define HOST_ELF_MACHINE {243, 0};
++#define RED_ZONE_SIZE 0
++#define OFFSETOF_STAT_UID_32 0
++#define OFFSETOF_STAT_GID_32 0
++
++/* Same layout as arm64: everything stays below 0x4000000000, so it also fits
++ * the smallest RISC-V user address space (Sv39).  */
++#define LOADER_ADDRESS     0x2000000000
++#define EXEC_PIC_ADDRESS   0x3000000000
++#define INTERP_PIC_ADDRESS 0x3f00000000
++
+ #elif defined(ARCH_X86)
+ 
+ #define SYSNUMS_HEADER1 "syscall/sysnums-i386.h"
+diff --git a/src/execve/ldso.c b/src/execve/ldso.c
+index 86bd481..47b1339 100644
+--- a/src/execve/ldso.c
++++ b/src/execve/ldso.c
+@@ -532,6 +532,8 @@ int rebuild_host_ldso_paths(Tracee *tracee, const char host_path[PATH_MAX],
+ 				     "/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:"
+ #elif defined(ARCH_ARM64)
+ 				     "/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:"
++#elif defined(ARCH_RISCV64)
++				     "/lib/riscv64-linux-gnu:/usr/lib/riscv64-linux-gnu:"
+ #endif
+ 				     "/lib64:/usr/lib64:/usr/local/lib64"
+ 				     ":/lib:/usr/lib:/usr/local/lib");
+diff --git a/src/loader/loader.c b/src/loader/loader.c
+index edbd12a..716ebd7 100644
+--- a/src/loader/loader.c
++++ b/src/loader/loader.c
+@@ -43,6 +43,8 @@
+ #include "loader/assembly-x86.h"
+ #elif defined(ARCH_ARM64)
+ #include "loader/assembly-arm64.h"
++#elif defined(ARCH_RISCV64)
++#include "loader/assembly-riscv64.h"
+ #else
+ #error "Unsupported architecture"
+ #endif
+diff --git a/src/ptrace/ptrace.c b/src/ptrace/ptrace.c
+index fdb3287..44aa159 100644
+--- a/src/ptrace/ptrace.c
++++ b/src/ptrace/ptrace.c
+@@ -58,6 +58,14 @@
+ #define user_fpregs_struct user_fpsimd_struct
+ #endif
+ 
++#if defined(ARCH_RISCV64)
++struct proot_riscv64_fpregs {
++    uint64_t f[32];
++    uint32_t fcsr;
++};
++#define user_fpregs_struct proot_riscv64_fpregs
++#endif
++
+ static const char *stringify_ptrace(PTRACE_REQUEST_TYPE request)
+ {
+ #define CASE_STR(a) case a: return #a; break;
+diff --git a/src/syscall/sysnums-riscv64.h b/src/syscall/sysnums-riscv64.h
+new file mode 100644
+index 0000000..d54b7d4
+--- /dev/null
++++ b/src/syscall/sysnums-riscv64.h
+@@ -0,0 +1,269 @@
++#include "syscall/sysnum.h"
++
++static const Sysnum sysnums_riscv64[] = {
++    [0] = PR_io_setup,
++    [1] = PR_io_destroy,
++    [2] = PR_io_submit,
++    [3] = PR_io_cancel,
++    [4] = PR_io_getevents,
++    [5] = PR_setxattr,
++    [6] = PR_lsetxattr,
++    [7] = PR_fsetxattr,
++    [8] = PR_getxattr,
++    [9] = PR_lgetxattr,
++    [10] = PR_fgetxattr,
++    [11] = PR_listxattr,
++    [12] = PR_llistxattr,
++    [13] = PR_flistxattr,
++    [14] = PR_removexattr,
++    [15] = PR_lremovexattr,
++    [16] = PR_fremovexattr,
++    [17] = PR_getcwd,
++    [18] = PR_lookup_dcookie,
++    [19] = PR_eventfd2,
++    [20] = PR_epoll_create1,
++    [21] = PR_epoll_ctl,
++    [22] = PR_epoll_pwait,
++    [23] = PR_dup,
++    [24] = PR_dup3,
++    [25] = PR_fcntl,
++    [26] = PR_inotify_init1,
++    [27] = PR_inotify_add_watch,
++    [28] = PR_inotify_rm_watch,
++    [29] = PR_ioctl,
++    [30] = PR_ioprio_set,
++    [31] = PR_ioprio_get,
++    [32] = PR_flock,
++    [33] = PR_mknodat,
++    [34] = PR_mkdirat,
++    [35] = PR_unlinkat,
++    [36] = PR_symlinkat,
++    [37] = PR_linkat,
++    [38] = PR_renameat,
++    [39] = PR_umount2,
++    [40] = PR_mount,
++    [41] = PR_pivot_root,
++    [42] = PR_nfsservctl,
++    [43] = PR_statfs,
++    [44] = PR_fstatfs,
++    [45] = PR_truncate,
++    [46] = PR_ftruncate,
++    [47] = PR_fallocate,
++    [48] = PR_faccessat,
++    [49] = PR_chdir,
++    [50] = PR_fchdir,
++    [51] = PR_chroot,
++    [52] = PR_fchmod,
++    [53] = PR_fchmodat,
++    [54] = PR_fchownat,
++    [55] = PR_fchown,
++    [56] = PR_openat,
++    [57] = PR_close,
++    [58] = PR_vhangup,
++    [59] = PR_pipe2,
++    [60] = PR_quotactl,
++    [61] = PR_getdents64,
++    [62] = PR_lseek,
++    [63] = PR_read,
++    [64] = PR_write,
++    [65] = PR_readv,
++    [66] = PR_writev,
++    [67] = PR_pread64,
++    [68] = PR_pwrite64,
++    [69] = PR_preadv,
++    [70] = PR_pwritev,
++    [71] = PR_sendfile,
++    [72] = PR_pselect6,
++    [73] = PR_ppoll,
++    [74] = PR_signalfd4,
++    [75] = PR_vmsplice,
++    [76] = PR_splice,
++    [77] = PR_tee,
++    [78] = PR_readlinkat,
++    [79] = PR_fstatat64,
++    [80] = PR_fstat,
++    [81] = PR_sync,
++    [82] = PR_fsync,
++    [83] = PR_fdatasync,
++    [84] = PR_sync_file_range,
++    [85] = PR_timerfd_create,
++    [86] = PR_timerfd_settime,
++    [87] = PR_timerfd_gettime,
++    [88] = PR_utimensat,
++    [89] = PR_acct,
++    [90] = PR_capget,
++    [91] = PR_capset,
++    [92] = PR_personality,
++    [93] = PR_exit,
++    [94] = PR_exit_group,
++    [95] = PR_waitid,
++    [96] = PR_set_tid_address,
++    [97] = PR_unshare,
++    [98] = PR_futex,
++    [99] = PR_set_robust_list,
++    [100] = PR_get_robust_list,
++    [101] = PR_nanosleep,
++    [102] = PR_getitimer,
++    [103] = PR_setitimer,
++    [104] = PR_kexec_load,
++    [105] = PR_init_module,
++    [106] = PR_delete_module,
++    [107] = PR_timer_create,
++    [108] = PR_timer_gettime,
++    [109] = PR_timer_getoverrun,
++    [110] = PR_timer_settime,
++    [111] = PR_timer_delete,
++    [112] = PR_clock_settime,
++    [113] = PR_clock_gettime,
++    [114] = PR_clock_getres,
++    [115] = PR_clock_nanosleep,
++    [116] = PR_syslog,
++    [117] = PR_ptrace,
++    [118] = PR_sched_setparam,
++    [119] = PR_sched_setscheduler,
++    [120] = PR_sched_getscheduler,
++    [121] = PR_sched_getparam,
++    [122] = PR_sched_setaffinity,
++    [123] = PR_sched_getaffinity,
++    [124] = PR_sched_yield,
++    [125] = PR_sched_get_priority_max,
++    [126] = PR_sched_get_priority_min,
++    [127] = PR_sched_rr_get_interval,
++    [128] = PR_restart_syscall,
++    [129] = PR_kill,
++    [130] = PR_tkill,
++    [131] = PR_tgkill,
++    [132] = PR_sigaltstack,
++    [133] = PR_rt_sigsuspend,
++    [134] = PR_rt_sigaction,
++    [135] = PR_rt_sigprocmask,
++    [136] = PR_rt_sigpending,
++    [137] = PR_rt_sigtimedwait,
++    [138] = PR_rt_sigqueueinfo,
++    [139] = PR_rt_sigreturn,
++    [140] = PR_setpriority,
++    [141] = PR_getpriority,
++    [142] = PR_reboot,
++    [143] = PR_setregid,
++    [144] = PR_setgid,
++    [145] = PR_setreuid,
++    [146] = PR_setuid,
++    [147] = PR_setresuid,
++    [148] = PR_getresuid,
++    [149] = PR_setresgid,
++    [150] = PR_getresgid,
++    [151] = PR_setfsuid,
++    [152] = PR_setfsgid,
++    [153] = PR_times,
++    [154] = PR_setpgid,
++    [155] = PR_getpgid,
++    [156] = PR_getsid,
++    [157] = PR_setsid,
++    [158] = PR_getgroups,
++    [159] = PR_setgroups,
++    [160] = PR_uname,
++    [161] = PR_sethostname,
++    [162] = PR_setdomainname,
++    [163] = PR_getrlimit,
++    [164] = PR_setrlimit,
++    [165] = PR_getrusage,
++    [166] = PR_umask,
++    [167] = PR_prctl,
++    [168] = PR_getcpu,
++    [169] = PR_gettimeofday,
++    [170] = PR_settimeofday,
++    [171] = PR_adjtimex,
++    [172] = PR_getpid,
++    [173] = PR_getppid,
++    [174] = PR_getuid,
++    [175] = PR_geteuid,
++    [176] = PR_getgid,
++    [177] = PR_getegid,
++    [178] = PR_gettid,
++    [179] = PR_sysinfo,
++    [180] = PR_mq_open,
++    [181] = PR_mq_unlink,
++    [182] = PR_mq_timedsend,
++    [183] = PR_mq_timedreceive,
++    [184] = PR_mq_notify,
++    [185] = PR_mq_getsetattr,
++    [186] = PR_msgget,
++    [187] = PR_msgctl,
++    [188] = PR_msgrcv,
++    [189] = PR_msgsnd,
++    [190] = PR_semget,
++    [191] = PR_semctl,
++    [192] = PR_semtimedop,
++    [193] = PR_semop,
++    [194] = PR_shmget,
++    [195] = PR_shmctl,
++    [196] = PR_shmat,
++    [197] = PR_shmdt,
++    [198] = PR_socket,
++    [199] = PR_socketpair,
++    [200] = PR_bind,
++    [201] = PR_listen,
++    [202] = PR_accept,
++    [203] = PR_connect,
++    [204] = PR_getsockname,
++    [205] = PR_getpeername,
++    [206] = PR_sendto,
++    [207] = PR_recvfrom,
++    [208] = PR_setsockopt,
++    [209] = PR_getsockopt,
++    [210] = PR_shutdown,
++    [211] = PR_sendmsg,
++    [212] = PR_recvmsg,
++    [213] = PR_readahead,
++    [214] = PR_brk,
++    [215] = PR_munmap,
++    [216] = PR_mremap,
++    [217] = PR_add_key,
++    [218] = PR_request_key,
++    [219] = PR_keyctl,
++    [220] = PR_clone,
++    [221] = PR_execve,
++    [222] = PR_mmap,
++    [223] = PR_fadvise64,
++    [224] = PR_swapon,
++    [225] = PR_swapoff,
++    [226] = PR_mprotect,
++    [227] = PR_msync,
++    [228] = PR_mlock,
++    [229] = PR_munlock,
++    [230] = PR_mlockall,
++    [231] = PR_munlockall,
++    [232] = PR_mincore,
++    [233] = PR_madvise,
++    [234] = PR_remap_file_pages,
++    [235] = PR_mbind,
++    [236] = PR_get_mempolicy,
++    [237] = PR_set_mempolicy,
++    [238] = PR_migrate_pages,
++    [239] = PR_move_pages,
++    [240] = PR_rt_tgsigqueueinfo,
++    [241] = PR_perf_event_open,
++    [242] = PR_accept4,
++    [243] = PR_recvmmsg,
++    [244] = PR_arch_specific_syscall,
++    [260] = PR_wait4,
++    [261] = PR_prlimit64,
++    [262] = PR_fanotify_init,
++    [263] = PR_fanotify_mark,
++    [264] = PR_name_to_handle_at,
++    [265] = PR_open_by_handle_at,
++    [266] = PR_clock_adjtime,
++    [267] = PR_syncfs,
++    [268] = PR_setns,
++    [269] = PR_sendmmsg,
++    [270] = PR_process_vm_readv,
++    [271] = PR_process_vm_writev,
++    [272] = PR_kcmp,
++    [273] = PR_finit_module,
++    [274] = PR_sched_setattr,
++    [275] = PR_sched_getattr,
++    [276] = PR_renameat2,
++    [291] = PR_statx,
++    [435] = PR_clone3,
++    [452] = PR_fchmodat2,
++};
+diff --git a/src/tracee/reg.c b/src/tracee/reg.c
+index 8f61626..97cdd9c 100644
+--- a/src/tracee/reg.c
++++ b/src/tracee/reg.c
+@@ -34,10 +34,48 @@
+ 
+ #include "arch.h"
+ 
+-#if defined(ARCH_ARM64)
++#if defined(ARCH_ARM64) || defined(ARCH_RISCV64)
+ #include <linux/elf.h>		/* NT_PRSTATUS */
+ #endif
+ 
++#if defined(ARCH_RISCV64)
++#if defined(__GLIBC__)
++#include <asm/ptrace.h>		/* struct user_regs_struct (not in glibc's sys/user.h) */
++#endif
++
++/* PTRACE_GET_SYSCALL_INFO (Linux 5.3) and PTRACE_SET_SYSCALL_INFO (Linux 6.16).
++ * Defined here so that older kernel headers are enough to build.  */
++#define PROOT_PTRACE_GET_SYSCALL_INFO 0x420e
++#define PROOT_PTRACE_SET_SYSCALL_INFO 0x4212
++#define PROOT_SYSCALL_INFO_ENTRY   1
++#define PROOT_SYSCALL_INFO_SECCOMP 3
++
++struct proot_syscall_info {
++    uint8_t op;
++    uint8_t reserved;
++    uint16_t flags;
++    uint32_t arch;
++    uint64_t instruction_pointer;
++    uint64_t stack_pointer;
++    union {
++	struct {
++	    uint64_t nr;
++	    uint64_t args[6];
++	} entry;		/* also the start of the seccomp variant */
++	struct {
++	    int64_t rval;
++	    uint8_t is_error;
++	} exit;
++	struct {
++	    uint64_t nr;
++	    uint64_t args[6];
++	    uint32_t ret_data;
++	    uint32_t reserved2;
++	} seccomp;
++    };
++};
++#endif
++
+ #include "syscall/sysnum.h"
+ #include "tracee/reg.h"
+ #include "tracee/abi.h"
+@@ -131,6 +169,25 @@ static off_t reg_offset[] = {
+     [USERARG_1] = USER_REGS_OFFSET(regs[0]),
+ };
+ 
++#elif defined(ARCH_RISCV64)
++
++#undef  USER_REGS_OFFSET
++#define USER_REGS_OFFSET(reg_name) offsetof(struct user_regs_struct, reg_name)
++
++static off_t reg_offset[] = {
++    [SYSARG_NUM] = USER_REGS_OFFSET(a7),
++    [SYSARG_1] = USER_REGS_OFFSET(a0),
++    [SYSARG_2] = USER_REGS_OFFSET(a1),
++    [SYSARG_3] = USER_REGS_OFFSET(a2),
++    [SYSARG_4] = USER_REGS_OFFSET(a3),
++    [SYSARG_5] = USER_REGS_OFFSET(a4),
++    [SYSARG_6] = USER_REGS_OFFSET(a5),
++    [SYSARG_RESULT] = USER_REGS_OFFSET(a0),
++    [STACK_POINTER] = USER_REGS_OFFSET(sp),
++    [INSTR_POINTER] = USER_REGS_OFFSET(pc),
++    [USERARG_1] = USER_REGS_OFFSET(a0),
++};
++
+ #elif defined(ARCH_X86)
+ 
+ static off_t reg_offset[] = {
+@@ -260,6 +317,31 @@ int fetch_regs(Tracee *tracee)
+     regs.iov_len = sizeof(tracee->_regs[CURRENT]);
+ 
+     status = ptrace(PTRACE_GETREGSET, tracee->pid, NT_PRSTATUS, &regs);
++#elif defined(ARCH_RISCV64)
++    struct iovec regs;
++    struct proot_syscall_info info;
++
++    regs.iov_base = &tracee->_regs[CURRENT];
++    regs.iov_len = sizeof(tracee->_regs[CURRENT]);
++
++    status = ptrace(PTRACE_GETREGSET, tracee->pid, NT_PRSTATUS, &regs);
++    if (status < 0)
++	return status;
++
++    /* At the entry of a system call, the kernel has already replaced a0
++     * with -ENOSYS (what the call returns if it is skipped): the first
++     * argument is in orig_a0, which is not part of the register set.
++     * Take the arguments from PTRACE_GET_SYSCALL_INFO instead, and
++     * remember the real a0 for push_regs.  */
++    tracee->riscv_entry_op = 0;
++    memset(&info, 0, sizeof(info));
++    if (ptrace(PROOT_PTRACE_GET_SYSCALL_INFO, tracee->pid, sizeof(info), &info) > 0
++	&& (info.op == PROOT_SYSCALL_INFO_ENTRY || info.op == PROOT_SYSCALL_INFO_SECCOMP)) {
++	tracee->riscv_entry_op = info.op;
++	tracee->riscv_entry_a0 = tracee->_regs[CURRENT].a0;
++	tracee->_regs[CURRENT].a0 = info.entry.args[0];
++    }
++    status = 0;
+ #else
+     status =
+ 	ptrace(PTRACE_GETREGS, tracee->pid, NULL, &tracee->_regs[CURRENT]);
+@@ -330,6 +412,45 @@ int push_regs(Tracee *tracee)
+ 	regs.iov_len = sizeof(tracee->_regs[CURRENT]);
+ 
+ 	status = ptrace(PTRACE_SETREGSET, tracee->pid, NT_PRSTATUS, &regs);
++#elif defined(ARCH_RISCV64)
++	struct iovec regs;
++	word_t arg1 = tracee->_regs[CURRENT].a0;
++	word_t nr = tracee->_regs[CURRENT].a7;
++	bool at_entry = (tracee->riscv_entry_op != 0);
++
++	/* At the entry of a system call, a0 in the register set is what the
++	 * call returns if it is skipped.  Put the real value back, unless
++	 * PRoot skips the call: then a0 holds the result PRoot wants.  */
++	if (at_entry && nr != SYSCALL_AVOIDER)
++	    tracee->_regs[CURRENT].a0 = tracee->riscv_entry_a0;
++
++	regs.iov_base = &tracee->_regs[CURRENT];
++	regs.iov_len = sizeof(tracee->_regs[CURRENT]);
++	status = ptrace(PTRACE_SETREGSET, tracee->pid, NT_PRSTATUS, &regs);
++
++	/* Keep PRoot's own view unchanged.  */
++	tracee->_regs[CURRENT].a0 = arg1;
++
++	/* The system call number and arguments (including the first one, in
++	 * orig_a0) can only be changed with PTRACE_SET_SYSCALL_INFO (Linux
++	 * 6.16).  A number of -1 skips the call and leaves a0 alone.  */
++	if (status >= 0 && at_entry) {
++	    struct proot_syscall_info info;
++
++	    memset(&info, 0, sizeof(info));
++	    info.op = tracee->riscv_entry_op;
++	    info.entry.nr = nr;
++	    info.entry.args[0] = arg1;
++	    info.entry.args[1] = tracee->_regs[CURRENT].a1;
++	    info.entry.args[2] = tracee->_regs[CURRENT].a2;
++	    info.entry.args[3] = tracee->_regs[CURRENT].a3;
++	    info.entry.args[4] = tracee->_regs[CURRENT].a4;
++	    info.entry.args[5] = tracee->_regs[CURRENT].a5;
++	    status = ptrace(PROOT_PTRACE_SET_SYSCALL_INFO, tracee->pid, sizeof(info), &info);
++	    if (status < 0)
++		note(tracee, ERROR, SYSTEM,
++		     "can't change the system call (RISC-V needs Linux 6.16 or newer)");
++	}
+ #else
+ #if defined(ARCH_ARM_EABI)
+ 	/* On ARM, a special ptrace request is required to
+diff --git a/src/tracee/tracee.h b/src/tracee/tracee.h
+index e9966c1..e400cd7 100644
+--- a/src/tracee/tracee.h
++++ b/src/tracee/tracee.h
+@@ -160,6 +160,14 @@ typedef struct tracee {
+     bool _regs_were_changed;
+     bool restore_original_regs;
+ 
++#if defined(ARCH_RISCV64)
++    /* RISC-V: kind of system-call stop (PTRACE_SYSCALL_INFO_ENTRY or
++     * _SECCOMP, 0 otherwise) when the registers were fetched, and the real
++     * value of a0 at that stop (see fetch_regs).  */
++    int riscv_entry_op;
++    word_t riscv_entry_a0;
++#endif
++
+     /* State for the special handling of SIGSTOP.  */
+     enum {
+ 	SIGSTOP_IGNORED = 0,	/* Ignore SIGSTOP (once the parent is known).  */
