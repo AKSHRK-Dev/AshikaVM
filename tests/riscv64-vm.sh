@@ -101,10 +101,14 @@ log "load the riscv64 image"
 scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/vmkey" -P 2222 "$IMAGE_TAR" tests/smoke.sh ubuntu@127.0.0.1:
 "${SSH[@]}" "sudo docker load -i $(basename "$IMAGE_TAR") | tail -n 1"
 
+# /tmp is a tmpfs on Ubuntu 26.04: files unpacked there would count against the container's
+# 512 MB memory limit (and could not be reclaimed), so the test's data lives on disk instead.
+"${SSH[@]}" 'df -h / /tmp /var/tmp; free -m | head -2'
+
 rc=0
 for d in "${DISTROS[@]}"; do
   log "smoke test: $d"
-  if "${SSH[@]}" "sudo TIME_SCALE=6 bash smoke.sh ashikavm:riscv64 $d" | tee "$WORK/out-$d.txt"; then :; else rc=1; fi
+  if "${SSH[@]}" "sudo env TMPDIR=/var/tmp TIME_SCALE=6 bash smoke.sh ashikavm:riscv64 $d" | tee "$WORK/out-$d.txt"; then :; else rc=1; fi
   grep '^| ' "$WORK/out-$d.txt" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" || true
 done
 exit $rc
