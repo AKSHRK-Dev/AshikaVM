@@ -50,7 +50,7 @@ elif [ "$(dd if="$k" bs=1 skip=4 count=4 2>/dev/null)" = zimg ]; then
     lzma) dec=(xz --format=lzma -dc) ;;
     *) echo "unknown zboot compression: $comp"; exit 1 ;;
   esac
-  tail -c +"$((off + 1))" "$k" | head -c "$size" | "${dec[@]}" >"$WORK/Image"
+  dd if="$k" bs=1M iflag=skip_bytes,count_bytes skip="$off" count="$size" status=none | "${dec[@]}" >"$WORK/Image"
 else
   cp "$k" "$WORK/Image"
 fi
