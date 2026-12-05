@@ -18,7 +18,11 @@ log() { printf '\n==> %s\n' "$*"; }
 
 log "packages"
 sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-misc opensbi cloud-image-utils qemu-utils zstd >/dev/null
+# qemu-system-riscv64 is in qemu-system-riscv on Ubuntu 26.04 (qemu-system-misc before).
+QEMU_PKG=qemu-system-riscv
+apt-cache show "$QEMU_PKG" >/dev/null 2>&1 || QEMU_PKG=qemu-system-misc
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$QEMU_PKG" opensbi cloud-image-utils qemu-utils zstd >/dev/null
+qemu-system-riscv64 --version | head -n 1
 
 log "Ubuntu riscv64 cloud image (checked against the published SHA256SUMS)"
 curl -fsSL -o "$WORK/$IMG" "$BASE/$IMG"
@@ -82,6 +86,7 @@ trap 'kill $QEMU 2>/dev/null || true' EXIT
 SSH=(ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o ServerAliveInterval=30 -i "$WORK/vmkey" -p 2222 ubuntu@127.0.0.1)
 for i in $(seq 1 270); do
   if "${SSH[@]}" true 2>/dev/null; then break; fi
+  if ! kill -0 "$QEMU" 2>/dev/null; then echo "QEMU exited"; tail -n 50 "$WORK/console.log" 2>/dev/null; exit 1; fi
   if [ "$i" = 270 ]; then echo "the VM did not come up"; tail -n 50 "$WORK/console.log"; exit 1; fi
   sleep 10
 done
