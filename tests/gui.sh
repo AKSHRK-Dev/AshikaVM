@@ -70,7 +70,7 @@ then
   fail "VNC did not accept the password from the panel"
 fi
 
-PROCS=$(docker top "$NAME" -o args 2>/dev/null)
+PROCS=$(docker top "$NAME" -o pid,args 2>&1)
 for p in xfwm4 xfce4-panel xfdesktop; do
   grep -q "$p" <<<"$PROCS" || fail "$p is not running"
 done
