@@ -23,10 +23,13 @@ if [ -n "${AVM_ROOT_PASSWORD_HASH:-}" ] && [ "$(cat "$ST/root-hash.applied" 2>/d
       if [ -f /etc/shadow ] && grep -q '^root:' /etc/shadow; then
         awk -F: -v OFS=: -v h="$AVM_ROOT_PASSWORD_HASH" '$1 == "root" { $2 = h } { print }' /etc/shadow >/etc/shadow.avm &&
           cat /etc/shadow.avm >/etc/shadow && rm -f /etc/shadow.avm
-      else
+      elif [ -f /etc/passwd ] && grep -q '^root:' /etc/passwd; then
         # No shadow file (some minimal images): keep the hash in passwd, which login and dropbear also read
         awk -F: -v OFS=: -v h="$AVM_ROOT_PASSWORD_HASH" '$1 == "root" { $2 = h } { print }' /etc/passwd >/etc/passwd.avm &&
           cat /etc/passwd.avm >/etc/passwd && rm -f /etc/passwd.avm
+      else
+        # No user database at all (BusyBox): create root's entry
+        printf 'root:%s:0:0:root:/root:/bin/sh\n' "$AVM_ROOT_PASSWORD_HASH" >>/etc/passwd
       fi
       (umask 077; printf '%s' "$AVM_ROOT_PASSWORD_HASH" >"$ST/root-hash.applied")
       note "root のパスワードを設定しました。" "The root password is set."
