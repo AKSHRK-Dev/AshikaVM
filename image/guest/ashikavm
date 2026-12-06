@@ -132,7 +132,8 @@ pkg_install() { # pkg_install apt:"a b" apk:"c" pacman:"d" dnf:"e" zypper:"f" xb
   for _spec in "$@"; do
     _pm=${_spec%%:*} _pk=${_spec#*:}
     case $_pm in
-      apt) command -v apt-get >/dev/null 2>&1 && { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $_pk; return; } ;;
+      # an install cut off earlier (the server was stopped mid-way) leaves dpkg "interrupted": finish it first
+      apt) command -v apt-get >/dev/null 2>&1 && { DEBIAN_FRONTEND=noninteractive dpkg --configure -a; DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $_pk; return; } ;;
       apk) command -v apk >/dev/null 2>&1 && { apk add --no-cache $_pk; return; } ;;
       pacman) command -v pacman >/dev/null 2>&1 && { pacman -Sy --noconfirm --needed $_pk; return; } ;;
       dnf) command -v dnf >/dev/null 2>&1 && { dnf install -y $_pk; return; }
@@ -193,7 +194,8 @@ cmd_gui() {
         pacman:"xfce4 tigervnc" \
         dnf:"xfwm4 xfce4-panel xfdesktop xfce4-session xfce4-settings xfce4-terminal thunar dbus-x11 tigervnc-server" \
         zypper:"xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-terminal tigervnc" \
-        xbps:"xfce4 tigervnc"
+        xbps:"xfce4 tigervnc" ||
+        fail "デスクトップを入れられませんでした。もう一度: ashikavm gui install" "Could not install the desktop. Try again: ashikavm gui install"
       say "入れました。始めるには: ashikavm gui start ポート番号" "Done. Start it with: ashikavm gui start PORT"
       ;;
     start)
