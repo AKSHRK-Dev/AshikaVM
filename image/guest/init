@@ -15,6 +15,13 @@ for _f in /run/ashikavm/*.pid /run/ashikavm/*.active /run/ashikavm/*.failed /run
   [ "$_f" = /run/ashikavm/init.pid ] || rm -f "$_f"
 done
 
+# Images ship /etc/machine-id as "uninitialized" (systemd fills it in at boot; there is none here).
+# D-Bus and the desktop need a real one.
+if ! grep -qE '^[0-9a-f]{32}$' /etc/machine-id 2>/dev/null; then
+  tr -d '-' </proc/sys/kernel/random/uuid >/etc/machine-id 2>/dev/null
+fi
+[ -d /var/lib/dbus ] && [ ! -e /var/lib/dbus/machine-id ] && ln -s /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null
+
 if [ -f /etc/ashikavm/firstboot ]; then
   sh /opt/ashikavm/guest/firstboot && rm -f /etc/ashikavm/firstboot
 fi

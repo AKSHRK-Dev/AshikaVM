@@ -27,7 +27,7 @@ jobs:
       - name: shellcheck (POSIX sh, as BusyBox runs it)
         run: shellcheck -x -s sh --severity=warning -e SC2086,SC3043 image/bin/ashikavm-start image/bin/entrypoint image/lib/*.sh image/guest/*
       - name: shellcheck (test, bash)
-        run: shellcheck -s bash --severity=warning tests/smoke.sh tests/riscv64-vm.sh
+        run: shellcheck -s bash --severity=warning tests/smoke.sh tests/riscv64-vm.sh tests/gui.sh
       - name: egg is valid JSON
         run: python3 -m json.tool egg-ashikavm.json >/dev/null
 
@@ -69,6 +69,21 @@ jobs:
       - name: end-to-end test (SSH on by itself)
         run: AUTO_SSH=1 bash tests/smoke.sh ashikavm:test ${{ matrix.distro }}
 
+  test-gui:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu, debian]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build image
+        run: docker build -t ashikavm:test .
+      - name: desktop test (GUI on from the panel)
+        run: bash tests/gui.sh ashikavm:test ${{ matrix.distro }}
+
   build-riscv64:
     needs: lint
     runs-on: ubuntu-24.04
@@ -108,7 +123,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: [test, test-auto-ssh]
+    needs: [test, test-auto-ssh, test-gui]
     permissions:
       contents: read
       packages: write

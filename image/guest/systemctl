@@ -15,6 +15,11 @@
 
 RUN=/run/ashikavm
 LOGDIR=/var/log/ashikavm
+# Services start with clean root ids, as with systemd. Started from an SSH session they would otherwise keep
+# the odd saved group id that proot remembers from dropbear, and GTK (the desktop) then refuses to run ("setuid").
+CLEAN_IDS=
+command -v setpriv >/dev/null 2>&1 && setpriv --reuid=0 --regid=0 --keep-groups true 2>/dev/null &&
+  CLEAN_IDS='setpriv --reuid=0 --regid=0 --keep-groups'
 EN=/etc/ashikavm/enabled
 MASKED=/etc/ashikavm/masked
 UNIT_DIRS="/etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /lib/systemd/system /usr/lib/systemd/system"
@@ -165,7 +170,7 @@ run_list() {
     _ig=${_x%%"	"*}
     _cmd=${_x#*"	"}
     { env_lines; echo "exec $_cmd"; } >"$RUN/$UNIT.step"
-    sh "$RUN/$UNIT.step" >>"$LOGDIR/$UNIT.log" 2>&1 </dev/null
+    $CLEAN_IDS sh "$RUN/$UNIT.step" >>"$LOGDIR/$UNIT.log" 2>&1 </dev/null
     _rc=$?
     if [ "$_rc" != 0 ] && [ "$_ig" = 0 ]; then IFS=$_oldifs; return "$_rc"; fi
     IFS='
@@ -218,9 +223,9 @@ do_start() {
         esac
       } >"$RUN/$_u.run"
       if command -v setsid >/dev/null 2>&1; then
-        setsid sh "$RUN/$_u.run" >>"$LOGDIR/$_u.log" 2>&1 </dev/null &
+        $CLEAN_IDS setsid sh "$RUN/$_u.run" >>"$LOGDIR/$_u.log" 2>&1 </dev/null &
       else
-        sh "$RUN/$_u.run" >>"$LOGDIR/$_u.log" 2>&1 </dev/null &
+        $CLEAN_IDS sh "$RUN/$_u.run" >>"$LOGDIR/$_u.log" 2>&1 </dev/null &
       fi
       echo $! >"$RUN/$_u.pid"
       sleep 0.3 2>/dev/null || :

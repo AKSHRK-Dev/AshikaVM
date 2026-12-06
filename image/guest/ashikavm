@@ -184,17 +184,45 @@ EOF
 
 # ---------------------------------------------------------------- desktop (VNC)
 
+gui_packages() {
+  pkg_install \
+    apt:"xfce4 xfce4-terminal dbus-x11 tigervnc-standalone-server tigervnc-tools" \
+    apk:"xfce4 xfce4-terminal dbus-x11 tigervnc" \
+    pacman:"xfce4 tigervnc" \
+    dnf:"xfwm4 xfce4-panel xfdesktop xfce4-session xfce4-settings xfce4-terminal thunar dbus-x11 tigervnc-server" \
+    zypper:"xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-terminal tigervnc" \
+    xbps:"xfce4 tigervnc"
+}
+
+# The desktop runs as the ordinary user whose id is the container's real one. proot's root is only pretend,
+# and the desktop's D-Bus (GLib) hands the kernel the pretend id, which the kernel refuses ("Error sending
+# credentials"). Prints that user's name, creating "desktop" when the OS has no user with that id.
+desktop_user() {
+  _uid=$(awk '/^Uid:/ { print $2 }' /proc/self/status)
+  _gid=$(awk '/^Gid:/ { print $2 }' /proc/self/status)
+  if [ "${_uid:-0}" = 0 ]; then
+    echo root
+    return
+  fi
+  _n=$(awk -F: -v u="$_uid" '$3 == u { print $1; exit }' /etc/passwd)
+  if [ -z "$_n" ]; then
+    _n=desktop
+    awk -F: -v g="$_gid" '$3 == g { f = 1 } END { exit !f }' /etc/group 2>/dev/null || printf 'desktop:x:%s:\n' "$_gid" >>/etc/group
+    _sh=/bin/sh
+    [ -x /bin/bash ] && _sh=/bin/bash
+    printf 'desktop:x:%s:%s:Desktop:/home/desktop:%s\n' "$_uid" "$_gid" "$_sh" >>/etc/passwd
+  fi
+  _h=$(awk -F: -v n="$_n" '$1 == n { print $6; exit }' /etc/passwd)
+  [ -n "$_h" ] && mkdir -p "$_h" 2>/dev/null
+  echo "$_n"
+}
+
 cmd_gui() {
   case ${1:-status} in
     install)
       say "デスクトップ（Xfce）と VNC を入れます。数百 MB のディスクと、使う間はメモリを多く使います。" "Installing the Xfce desktop and VNC. This needs a few hundred MB of disk, and more memory while it runs."
-      pkg_install \
-        apt:"xfce4 xfce4-terminal dbus-x11 tigervnc-standalone-server tigervnc-tools" \
-        apk:"xfce4 xfce4-terminal dbus-x11 tigervnc" \
-        pacman:"xfce4 tigervnc" \
-        dnf:"xfwm4 xfce4-panel xfdesktop xfce4-session xfce4-settings xfce4-terminal thunar dbus-x11 tigervnc-server" \
-        zypper:"xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-terminal tigervnc" \
-        xbps:"xfce4 tigervnc" ||
+      # once more on failure: a package that failed to unpack (seen once with apt under proot) usually goes in the second time
+      gui_packages || gui_packages ||
         fail "デスクトップを入れられませんでした。もう一度: ashikavm gui install" "Could not install the desktop. Try again: ashikavm gui install"
       say "入れました。始めるには: ashikavm gui start ポート番号" "Done. Start it with: ashikavm gui start PORT"
       ;;
@@ -215,18 +243,29 @@ Description=AshikaVM VNC display :1 on port $_port
 ExecStart=$_x :1 -rfbport $_port -rfbauth /root/.vnc/passwd -localhost=0 -SecurityTypes VncAuth -geometry 1280x800 -depth 24
 Restart=on-failure
 EOF
-      cat >/etc/systemd/system/ashikavm-desktop.service <<'EOF'
+      _u=$(desktop_user)
+      _h=$(awk -F: -v n="$_u" '$1 == n { print $6; exit }' /etc/passwd)
+      _env="HOME=${_h:-/root} USER=$_u LOGNAME=$_u"
+      if [ "$_u" = root ]; then
+        _run="exec env $_env dbus-launch --exit-with-session startxfce4"
+      elif command -v runuser >/dev/null 2>&1; then
+        _run="exec runuser -u $_u -- env $_env dbus-launch --exit-with-session startxfce4"
+      else
+        _run="exec su -s /bin/sh $_u -c \"exec env $_env dbus-launch --exit-with-session startxfce4\""
+      fi
+      cat >/etc/systemd/system/ashikavm-desktop.service <<EOF
 [Unit]
-Description=AshikaVM desktop session (Xfce on :1)
+Description=AshikaVM desktop session (Xfce on :1, user $_u)
 [Service]
 Environment=DISPLAY=:1 XDG_RUNTIME_DIR=/run/ashikavm/xdg
 ExecStartPre=/bin/mkdir -p /run/ashikavm/xdg
-ExecStart=/bin/sh -c 'sleep 2; exec dbus-launch --exit-with-session startxfce4'
+ExecStart=/bin/sh -c 'sleep 2; $_run'
 Restart=on-failure
 RestartSec=3
 EOF
       /usr/bin/systemctl enable --now ashikavm-vnc ashikavm-desktop >/dev/null || fail "起動できませんでした（journalctl -u ashikavm-vnc）。" "Could not start (journalctl -u ashikavm-vnc)."
       say "VNC を起動しました。VNC ソフトで サーバーのアドレス:$_port につないでください。" "VNC is running. Connect a VNC client to SERVER-ADDRESS:$_port"
+      [ "$_u" = root ] || say "デスクトップはユーザー $_u で動きます。root の作業は SSH かコンソールで。" "The desktop runs as user $_u. Do root work over SSH or in the console."
       ;;
     stop) /usr/bin/systemctl disable --now ashikavm-desktop ashikavm-vnc >/dev/null 2>&1; say "止めました（使わない間はメモリを使いません）。" "Stopped (it uses no memory while off)." ;;
     *) /usr/bin/systemctl is-active -q ashikavm-vnc && say "VNC は動いています。" "VNC is running." || say "VNC は止まっています。" "VNC is not running." ;;
