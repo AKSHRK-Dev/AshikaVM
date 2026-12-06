@@ -57,6 +57,56 @@
             "user_editable": true,
             "rules": "required|string|in:ja,en",
             "field_type": "text"
+        },
+        {
+            "name": "root のパスワード（ハッシュ）",
+            "description": "Root password hash ($6$…, e.g. from openssl passwd -6). Applied when it changes. Empty: not set.",
+            "env_variable": "AVM_ROOT_PASSWORD_HASH",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "nullable|string|max:300",
+            "field_type": "text"
+        },
+        {
+            "name": "SSH の公開鍵",
+            "description": "Public keys for root, one per line. Added to /root/.ssh/authorized_keys.",
+            "env_variable": "AVM_SSH_KEYS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:8000",
+            "field_type": "text"
+        },
+        {
+            "name": "SSH を自動で起動",
+            "description": "1: turn SSH (dropbear) on, on the main port, at the first start.",
+            "env_variable": "AVM_SSH",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "デスクトップ（GUI）",
+            "description": "1: install Xfce + VNC at the first start, on the second port.",
+            "env_variable": "AVM_GUI",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "VNC のパスワード",
+            "description": "The VNC password in the hex format of \"vncpasswd -f\" (16 hex characters). Used with AVM_GUI=1.",
+            "env_variable": "AVM_VNC_PASSWD_HEX",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "nullable|string|regex:/^[0-9a-f]{16}$/",
+            "field_type": "text"
         }
     ]
 }

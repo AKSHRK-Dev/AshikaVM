@@ -47,11 +47,27 @@ jobs:
       - name: summary header
         run: |
           {
-            echo "| distro | arch | OS | first start | second start | idle memory | idle CPU | processes | packages | systemctl | ssh | backup | stop |"
-            echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+            echo "| distro | arch | OS | first start | second start | idle memory | idle CPU | processes | packages | systemctl | ssh | backup | stop | panel settings |"
+            echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: end-to-end test
         run: bash tests/smoke.sh ashikavm:test ${{ matrix.distro }}
+
+  # SSH turned on by itself from the panel's settings (AVM_SSH=1), on a few distributions
+  test-auto-ssh:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu, debian, alpine, archlinux, rockylinux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build image
+        run: docker build -t ashikavm:test .
+      - name: end-to-end test (SSH on by itself)
+        run: AUTO_SSH=1 bash tests/smoke.sh ashikavm:test ${{ matrix.distro }}
 
   build-riscv64:
     needs: lint
@@ -92,7 +108,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [test, test-auto-ssh]
     permissions:
       contents: read
       packages: write

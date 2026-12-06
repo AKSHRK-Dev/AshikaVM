@@ -1,6 +1,6 @@
 #!/bin/sh
 # AshikaVM: the first program inside the guest Linux (runs as proot's fake root).
-#  1. tasks for the very first start (guest/firstboot)
+#  1. tasks for the very first start (guest/firstboot), and the panel's settings (guest/provision)
 #  2. services enabled with "systemctl enable" and /etc/ashikavm/boot.sh, in the background
 #  3. your shell in the console (bash if the OS has it); after "exit", services are stopped cleanly
 
@@ -18,6 +18,11 @@ done
 if [ -f /etc/ashikavm/firstboot ]; then
   sh /opt/ashikavm/guest/firstboot && rm -f /etc/ashikavm/firstboot
 fi
+
+# Settings from the panel (root password, SSH keys, SSH and desktop on first start). Then forget the secrets,
+# so that services and the shell do not inherit them.
+sh /opt/ashikavm/guest/provision
+unset AVM_ROOT_PASSWORD_HASH AVM_SSH_KEYS AVM_VNC_PASSWD_HEX
 
 /opt/ashikavm/guest/systemctl __boot
 

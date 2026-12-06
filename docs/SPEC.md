@@ -44,6 +44,20 @@
 | 2 回目からの起動 | 1〜2 秒 |
 | イメージの大きさ | 約 8MB（amd64・arm64 とも） |
 
+## パネルからの設定（ASHIKA の購入画面など）
+
+起動のたびに `guest/provision` が、パネルから渡された次の値を中に反映する（パスワードの類いは反映したあと環境から消す）。
+
+| 変数 | 内容 |
+|---|---|
+| `AVM_ROOT_PASSWORD_HASH` | root のパスワード。パネルでハッシュ（`$6$`）にしたものだけを受け取る。値が変わったときだけ反映するので、中で `passwd` で変えたものは残る |
+| `AVM_SSH_KEYS` | root の公開鍵（1行に1つ）。無いものだけ `authorized_keys` に足す |
+| `AVM_SSH=1` | 初めての起動で、メインのポート（`SERVER_PORT`）で SSH（dropbear）を起動する。あとで `ashikavm ssh off` にしたら、そのまま |
+| `AVM_GUI=1` | 初めての起動で、デスクトップ（Xfce + VNC）を入れて2つ目のポート（`SERVER_PORTS` の2番目）で起動する |
+| `AVM_VNC_PASSWD_HEX` | VNC のパスワード（`vncpasswd -f` の形の16進） |
+
+パッケージを入れる作業（SSH・デスクトップ）は裏で動くので、コンソールはすぐ使える。
+
 ## RISC-V（riscv64・試験版）
 
 公式の proot は RISC-V に対応していないので、AshikaVM が対応させた（`proot/riscv64.patch`、riscv64 のイメージを作るときだけ当てる。amd64・arm64 は公式のまま）。

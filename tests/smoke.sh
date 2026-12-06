@@ -33,6 +33,10 @@ if ! curl -fsSL https://images.linuxcontainers.org/meta/1.0/index-system | awk -
 fi
 
 ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
+# The panel's settings (guest/provision): root password (hashed), SSH key, and with AUTO_SSH=1 SSH on by itself
+ROOT_PASS=ci-pass-$RANDOM
+ROOT_HASH=$(openssl passwd -6 -salt "$(openssl rand -hex 8)" "$ROOT_PASS")
+command -v sshpass >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sshpass >/dev/null 2>&1 || true
 
 RUN=0
 start() {
@@ -45,7 +49,8 @@ start() {
     --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --read-only \
     --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m --pids-limit 512 \
     --memory 512m --memory-swap 512m --cpus 1 \
-    -e OS_DISTRO="$DISTRO" -e OS_RELEASE=auto -e SERVER_PORT=2222 -e AVM_LANG=en -e HOME=/home/container \
+    -e OS_DISTRO="$DISTRO" -e OS_RELEASE=auto -e SERVER_PORT=2222 -e SERVER_PORTS=2222 -e AVM_LANG=en -e HOME=/home/container \
+    -e AVM_ROOT_PASSWORD_HASH="$ROOT_HASH" -e AVM_SSH_KEYS="$(cat "$WORK/key.pub")" -e AVM_SSH="${AUTO_SSH:-0}" \
     -v "$DATA:/home/container" \
     --entrypoint "" "$IMAGE" /bin/sh -c '/opt/ashikavm/bin/ashikavm-start' <"$WORK/in" >"$OUT" 2>&1 &
   DOCKER_PID=$!
@@ -92,6 +97,15 @@ R[procs]=$(docker top "$NAME" -o pid | tail -n +2 | wc -l)
 log "idle: memory ${R[mem]}, cpu ${R[cpu]}, processes ${R[procs]}"
 docker top "$NAME" -o pid,rss,args
 
+# ---------------------------------------------------------------- the panel's settings (guest/provision)
+log "provision"
+send "[ \"\$(grep -h '^root:' /etc/shadow /etc/passwd 2>/dev/null | head -n 1 | cut -d: -f2)\" = '$ROOT_HASH' ] && echo PROV-HASH-OK; grep -qxF '$(cat "$WORK/key.pub")' /root/.ssh/authorized_keys && echo PROV-KEY-OK; echo PROV-END"
+if wait_for 'PROV-END' 30 && grep -q PROV-HASH-OK "$OUT" && grep -q PROV-KEY-OK "$OUT"; then R[prov]=ok; else R[prov]=FAIL; fail "root password or SSH key from the panel not applied"; fi
+# SSH turned on by itself (in the background): wait for it before anything else uses the package manager
+if [ "${AUTO_SSH:-0}" = 1 ]; then
+  wait_for 'SSH is running\|Could not install dropbear' $((600 * ${TIME_SCALE:-1})) || true
+fi
+
 # ---------------------------------------------------------------- packages
 log "package manager"
 send 'for pm in apt-get apk pacman dnf yum zypper xbps-install emerge; do command -v $pm >/dev/null 2>&1 && break; done; echo "PM=$pm"'
@@ -125,12 +139,16 @@ wait_for 'PORTS-END' 30 && R[ports]=ok || { R[ports]=FAIL; fail "ashikavm ports"
 
 # ---------------------------------------------------------------- SSH (dropbear) with a key
 log "ssh"
-send "mkdir -p /root/.ssh && chmod 700 /root/.ssh && echo '$(cat "$WORK/key.pub")' > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys"
-send 'ashikavm ssh on 2222; echo SSH-STEP-END'
+# The key was put in place by provision; with AUTO_SSH=1, SSH is already running
+if [ "${AUTO_SSH:-0}" = 1 ]; then send 'echo SSH-STEP-END'; else send 'ashikavm ssh on 2222; echo SSH-STEP-END'; fi
 if wait_for 'SSH-STEP-END' 600 && grep -q 'SSH is running' "$OUT"; then
   IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")
   sleep 2
   if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -i "$WORK/key" -p 2222 "root@$IP" 'echo SSH-OK-$(id -u)' 2>&1 | grep -q 'SSH-OK-0'; then R[ssh]=ok; else R[ssh]=FAIL; fail "ssh login failed"; fi
+  # the root password from the panel works for SSH too
+  if command -v sshpass >/dev/null 2>&1; then
+    if sshpass -p "$ROOT_PASS" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o PubkeyAuthentication=no -o PreferredAuthentications=password -p 2222 "root@$IP" 'echo SSH-PW-$(id -u)' 2>&1 | grep -q 'SSH-PW-0'; then R[ssh]="${R[ssh]}+pw"; else R[ssh]=FAIL; fail "ssh password login failed"; fi
+  fi
 elif grep -q 'Cannot install automatically\|Could not install dropbear' "$OUT"; then
   R[ssh]="no dropbear"
 else
@@ -174,7 +192,7 @@ docker rm -f "$NAME" >/dev/null 2>&1
 
 # the line just before the help hint is the OS name (PRETTY_NAME)
 OSNAME=$(sed 's/\x1b\[[0-9;]*m//g' "$WORK/out.1" | grep -m1 -B1 'Help: ashikavm help' | head -n 1 | sed 's/^\[AshikaVM\] //')
-echo "| $DISTRO | $LXC_ARCH | ${OSNAME:-?} | ${R[install]:-} | ${R[restart]:-} | ${R[mem]:-} | ${R[cpu]:-} | ${R[procs]:-} | ${R[pkg]:-} | ${R[systemctl]:-} | ${R[ssh]:-} | ${R[backup]:-} | ${R[stop]:-} |" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo "| $DISTRO | $LXC_ARCH | ${OSNAME:-?} | ${R[install]:-} | ${R[restart]:-} | ${R[mem]:-} | ${R[cpu]:-} | ${R[procs]:-} | ${R[pkg]:-} | ${R[systemctl]:-} | ${R[ssh]:-} | ${R[backup]:-} | ${R[stop]:-} | ${R[prov]:-} |" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 if [ ${#FAILS[@]} -gt 0 ]; then
   printf '\nFAILED:\n'; printf ' - %s\n' "${FAILS[@]}"
