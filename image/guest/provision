@@ -2,7 +2,8 @@
 # AshikaVM: settings chosen on the panel (the purchase screen), applied inside the guest at every start.
 #   AVM_ROOT_PASSWORD_HASH  root's password, already hashed by the panel ($6$…). Applied only when it changes,
 #                           so a password changed later with "passwd" is kept.
-#   AVM_SSH_KEYS            public keys for root (one per line). Added to /root/.ssh/authorized_keys if missing.
+#   AVM_SSH_KEYS            public keys for root (one per line). Added to /root/.ssh/authorized_keys if missing,
+#                           only when the value changes (keys removed later stay removed).
 #   AVM_SSH=1               turn SSH (dropbear) on, on the main port (SERVER_PORT), the first time.
 #                           If it is turned off later ("ashikavm ssh off"), it stays off.
 #   AVM_GUI=1               install the desktop (Xfce + VNC) the first time, on the second port (SERVER_PORTS).
@@ -34,8 +35,10 @@ if [ -n "${AVM_ROOT_PASSWORD_HASH:-}" ] && [ "$(cat "$ST/root-hash.applied" 2>/d
   esac
 fi
 
-# ---- SSH keys
-if [ -n "${AVM_SSH_KEYS:-}" ]; then
+# ---- SSH keys (only when the panel's value changes: a key removed later, on the panel or by hand, stays removed)
+_keys_sum=$(printf '%s' "${AVM_SSH_KEYS:-}" | cksum | cut -d' ' -f1)
+if [ -n "${AVM_SSH_KEYS:-}" ] && [ "$(cat "$ST/ssh-keys.applied" 2>/dev/null)" != "$_keys_sum" ]; then
+  echo "$_keys_sum" >"$ST/ssh-keys.applied"
   mkdir -p /root/.ssh && chmod 700 /root/.ssh
   touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
   printf '%s\n' "$AVM_SSH_KEYS" | while IFS= read -r _k; do
