@@ -190,6 +190,10 @@ fi
 stop_container
 docker rm -f "$NAME" >/dev/null 2>&1
 
+# the panel walks the server folder (disk usage, backups): a folder it cannot open counts as "over the limit"
+LOCKED=$(find "$DATA" -xdev -type d ! -perm -u=rx 2>/dev/null | head -n 5)
+[ -z "$LOCKED" ] || fail "folders the panel cannot read: $LOCKED"
+
 # the line just before the help hint is the OS name (PRETTY_NAME)
 OSNAME=$(sed 's/\x1b\[[0-9;]*m//g' "$WORK/out.1" | grep -m1 -B1 'Help: ashikavm help' | head -n 1 | sed 's/^\[AshikaVM\] //')
 echo "| $DISTRO | $LXC_ARCH | ${OSNAME:-?} | ${R[install]:-} | ${R[restart]:-} | ${R[mem]:-} | ${R[cpu]:-} | ${R[procs]:-} | ${R[pkg]:-} | ${R[systemctl]:-} | ${R[ssh]:-} | ${R[backup]:-} | ${R[stop]:-} | ${R[prov]:-} |" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

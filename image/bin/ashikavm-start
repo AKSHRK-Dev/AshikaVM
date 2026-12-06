@@ -83,6 +83,11 @@ in_guest() {
   export PROOT_TMP_DIR="$AVM_STATE/tmp"
   [ -f "$AVM_ROOT/libexec/proot/loader" ] && export PROOT_LOADER="$AVM_ROOT/libexec/proot/loader"
   _g=$AVM_ROOT/guest
+  # proot makes missing bind targets with mode 000; a panel walking the server folder
+  # (disk usage, backups) cannot read those, so make them plain 755 folders first.
+  for _d in guest state backups; do
+    mkdir -p "$AVM_ROOTFS/opt/ashikavm/$_d" 2>/dev/null && chmod 755 "$AVM_ROOTFS/opt/ashikavm/$_d" 2>/dev/null || :
+  done
   "$PROOT" --kill-on-exit -0 -r "$AVM_ROOTFS" -w /root \
     -b /dev -b /proc -b /sys \
     -b "$_g:/opt/ashikavm/guest" \
