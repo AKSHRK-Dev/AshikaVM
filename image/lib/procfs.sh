@@ -31,6 +31,8 @@ procfs_prepare() {
 
   _host_cpus=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
   [ "${_host_cpus:-0}" -gt 0 ] || _host_cpus=1
+  # (split on purpose (numbers only))
+  # shellcheck disable=SC2046
   set -- $(cg cpu.max)
   if [ "${1:-max}" = max ] || [ "${2:-0}" -le 0 ]; then
     PROC_CPUS=$_host_cpus
@@ -49,6 +51,8 @@ procfs_prepare() {
 
   PROC_L1=0 PROC_L5=0 PROC_L15=0
   procfs_update || { PROC_DIR=; return 0; }
+  # (used by in_guest (bin/ashikavm-start))
+  # shellcheck disable=SC2034
   PROC_BINDS="-b $PROC_DIR/meminfo:/proc/meminfo -b $PROC_DIR/stat:/proc/stat -b $PROC_DIR/uptime:/proc/uptime -b $PROC_DIR/loadavg:/proc/loadavg -b $PROC_DIR/cpuinfo:/proc/cpuinfo -b $PROC_DIR/online:/sys/devices/system/cpu/online"
 
   # The loop ends by itself when this script ends ($$ is this script, also inside the loop).
@@ -76,6 +80,8 @@ procfs_update() {
   _up=$(awk -v h="$_hostup" -v s="$PROC_START" 'BEGIN { u = h - s / 100; if (u < 0) u = 0; printf "%.2f", u }')
   # processes here: runnable now, all, and the highest pid. The state is the field after the name (which may
   # hold spaces). This counting itself (cat and awk, children of the same shell) is left out.
+  # (split on purpose (numbers only))
+  # shellcheck disable=SC2046
   set -- $(cat /proc/[0-9]*/stat 2>/dev/null | awk '
     BEGIN { getline me < "/proc/self/stat"; sub(/.*\) /, "", me); split(me, f, " "); us = f[2] }
     { pid = $1 + 0; sub(/.*\) /, ""); if ($2 == us) next; n++; if ($1 == "R") r++; if (pid > last) last = pid }
@@ -91,6 +97,8 @@ procfs_update() {
 
   # load average: the kernel's formula, sampled every 3 seconds (PROC_EVERY). The factors are
   # exp(-3/60), exp(-3/300), exp(-3/900), written out because BusyBox awk may lack exp().
+  # (split on purpose (numbers only))
+  # shellcheck disable=SC2046
   set -- $(awk -v a="$PROC_L1" -v b="$PROC_L5" -v c="$PROC_L15" -v r="$_run" 'BEGIN {
       e1 = 0.951229; e5 = 0.990050; e15 = 0.996672
       printf "%.5f %.5f %.5f", a * e1 + r * (1 - e1), b * e5 + r * (1 - e5), c * e15 + r * (1 - e15) }')
