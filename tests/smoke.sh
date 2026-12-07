@@ -137,6 +137,20 @@ grep -q '^Memory' "$OUT" && R[status]=ok || { R[status]=FAIL; fail "ashikavm sta
 send 'ashikavm ports; echo PORTS-END'
 wait_for 'PORTS-END' 30 && R[ports]=ok || { R[ports]=FAIL; fail "ashikavm ports"; }
 
+# ---------------------------------------------------------------- /proc shows this server, not the host (lib/procfs.sh)
+log "/proc"
+send 'echo "PROCFS mem=$(awk "/^MemTotal/ { print \$2 }" /proc/meminfo) cpus=$(grep -c "^cpu[0-9]" /proc/stat) up=$(cut -d. -f1 /proc/uptime) online=$(cat /sys/devices/system/cpu/online) load=$(cut -d" " -f1 /proc/loadavg) END"'
+if wait_for 'PROCFS mem=.* END' 30; then
+  PROCLINE=$(grep -m1 'PROCFS mem=' "$OUT" | tr -d '\r')
+  echo "$PROCLINE"
+  # 512 MB, 1 CPU (the limits given to docker run), up for less than an hour
+  case $PROCLINE in *"mem=524288 cpus=1 "*"online=0 "*) ;; *) fail "/proc does not show this server's own memory and CPUs: $PROCLINE" ;; esac
+  _up=$(printf '%s\n' "$PROCLINE" | sed -n 's/.* up=\([0-9]*\) .*/\1/p')
+  [ "${_up:-99999}" -lt 3600 ] || fail "/proc/uptime shows the host's uptime: $PROCLINE"
+else
+  fail "/proc check did not answer"
+fi
+
 # ---------------------------------------------------------------- SSH (dropbear) with a key
 log "ssh"
 # The key was put in place by provision; with AUTO_SSH=1, SSH is already running

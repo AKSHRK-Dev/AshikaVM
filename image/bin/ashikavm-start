@@ -19,6 +19,8 @@ AVM_ROOT=${ASHIKAVM_ROOT:-/opt/ashikavm}
 . "$AVM_ROOT/lib/install.sh"
 # shellcheck source=../lib/backup.sh
 . "$AVM_ROOT/lib/backup.sh"
+# shellcheck source=../lib/procfs.sh
+. "$AVM_ROOT/lib/procfs.sh"
 
 PROOT=${ASHIKAVM_PROOT:-$AVM_ROOT/bin/proot}
 REQUEST=$AVM_STATE/request
@@ -96,6 +98,7 @@ in_guest() {
     -b "$_g/ashikavm:/usr/local/bin/ashikavm" \
     -b "$_g/systemctl:/usr/bin/systemctl" \
     -b "$_g/journalctl:/usr/bin/journalctl" \
+    $PROC_BINDS \
     /usr/bin/env -i \
     HOME=/root USER=root LOGNAME=root \
     TERM="${TERM:-xterm-256color}" LANG="${LANG_GUEST:-C.UTF-8}" \
@@ -205,6 +208,9 @@ else
   fi
 fi
 
+# memory, CPUs, uptime and load as this server's own (lib/procfs.sh)
+procfs_prepare
+
 while :; do
   run_guest
   _rc=$?
@@ -214,5 +220,6 @@ while :; do
     continue
   fi
   say "停止しました。" "Stopped."
+  procfs_stop
   exit "$_rc"
 done

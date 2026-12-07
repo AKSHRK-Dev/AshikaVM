@@ -58,6 +58,15 @@
 
 パッケージを入れる作業（SSH・デスクトップ）は裏で動くので、コンソールはすぐ使える。
 
+## 中から見えるメモリ・CPU（lib/procfs.sh）
+
+`top`・`free`・`uptime`・`htop` などが、ホスト全体ではなくこのサーバーの分を出すように、`/proc/meminfo`・`/proc/stat`・`/proc/uptime`・`/proc/loadavg`・`/proc/cpuinfo`・`/sys/devices/system/cpu/online` を、このコンテナの上限と使用量（cgroup v2）から作ったものに差し替える（LXCFS と同じ考え方）。外側の小さなループが3秒ごとに書き直す。
+
+- メモリ: 合計は `memory.max`、使用・キャッシュ・空きは `memory.current` と `memory.stat` から。スワップはパネルでは 0。
+- CPU: 数は CPU の上限（`cpu.max`）の切り上げ。使用率は `cpu.stat` から。
+- 稼働時間はこのコンテナが起動してから。負荷（load average）はこの中の実行中の処理の数から、カーネルと同じ式で。
+- `nproc` だけは、CPU の割り当て（affinity）を直接見るので、ホストの数のまま。
+
 ## RISC-V（riscv64・試験版）
 
 公式の proot は RISC-V に対応していないので、AshikaVM が対応させた（`proot/riscv64.patch`、riscv64 のイメージを作るときだけ当てる。amd64・arm64 は公式のまま）。
