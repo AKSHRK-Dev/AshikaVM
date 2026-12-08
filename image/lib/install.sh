@@ -26,7 +26,9 @@ install_os() {
   rm -rf "$_new"
   mkdir -p "$_new"
   # We are not root: owners cannot be kept and device files cannot be created (proot provides /dev).
-  tar -xJf "$_dl/rootfs.tar.xz" -C "$_new" --no-same-owner --exclude='./dev/*' --exclude='dev/*' 2>"$_dl/tar.log" || {
+  # -p keeps the permission bits as they are in the image, set-user-ID included (sudo, su, passwd):
+  # without it they are dropped, and proot can then not let those programs act as root.
+  tar -xJpf "$_dl/rootfs.tar.xz" -C "$_new" --no-same-owner --exclude='./dev/*' --exclude='dev/*' 2>"$_dl/tar.log" || {
     tail -n 5 "$_dl/tar.log" >&2
     die "展開に失敗しました。ディスクの空きを確認してください。" "Unpacking failed. Check the free disk space."
   }

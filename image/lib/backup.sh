@@ -1,9 +1,12 @@
 # shellcheck shell=sh
-# AshikaVM: whole-system backups of the guest Linux, made while it is stopped (so they are consistent).
+# AshikaVM: whole-system backups of the guest Linux. Made while it is stopped (consistent), or with "live"
+# while it keeps running (ashikavm backup): files being written at that moment may be caught half-way, so
+# databases are safest with the stopped kind (ashikavm backup --stop).
 # Stored in $AVM_BACKUPS as NAME.tar.zst (or .tar.gz when zstd is missing). Single-threaded on purpose,
 # so a backup never takes more CPU than the server is allowed.
 
-backup_create() {
+backup_create() { # backup_create [NAME] [live]
+  _live=${2:-}
   _name=$(printf '%s' "${1:-}" | tr -cd 'A-Za-z0-9._-' | cut -c1-60)
   [ -n "$_name" ] || _name="$(conf_get "$AVM_STATE/os" DISTRO)-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$AVM_BACKUPS"
@@ -14,10 +17,14 @@ backup_create() {
   say "バックアップを作っています（$_name）…" "Creating backup ($_name)…"
   # The OS record goes in too, so a restore knows what it is.
   cp "$AVM_STATE/os" "$AVM_ROOTFS/etc/ashikavm/os.backup" 2>/dev/null
+  # Running: files may change or go away while they are read; that is expected, not a failure.
+  # Runtime-only folders are left out. Low priority, so the server's own programs come first.
+  _opts=
+  [ "$_live" = live ] && _opts="--ignore-failed-read --warning=no-file-changed --warning=no-file-removed --exclude=./tmp/* --exclude=./var/tmp/* --exclude=./run/*"
   if [ "$_ext" = tar.zst ]; then
-    tar -C "$AVM_ROOTFS" -cf - . 2>/dev/null | zstd -q -T1 -3 -o "$_file.part"
+    { nice -n 10 tar -C "$AVM_ROOTFS" $_opts -cf - . 2>/dev/null; [ $? -le 1 ]; } | nice -n 10 zstd -q -T1 -3 -o "$_file.part"
   else
-    tar -C "$AVM_ROOTFS" -czf "$_file.part" . 2>/dev/null
+    { nice -n 10 tar -C "$AVM_ROOTFS" $_opts -czf "$_file.part" . 2>/dev/null; [ $? -le 1 ]; }
   fi || { rm -f "$_file.part"; die "バックアップに失敗しました。ディスクの空きを確認してください。" "The backup failed. Check the free disk space."; }
   mv "$_file.part" "$_file"
   say "バックアップしました: $(basename "$_file")（$(du -h "$_file" | cut -f1)）" "Backup created: $(basename "$_file") ($(du -h "$_file" | cut -f1))"
@@ -32,8 +39,8 @@ backup_restore() {
   rm -rf "$_new"
   mkdir -p "$_new"
   case $_file in
-    *.tar.zst) zstd -dc "$_file" | tar -C "$_new" -xf - --no-same-owner ;;
-    *) tar -C "$_new" -xzf "$_file" --no-same-owner ;;
+    *.tar.zst) zstd -dc "$_file" | tar -C "$_new" -xpf - --no-same-owner ;;
+    *) tar -C "$_new" -xzpf "$_file" --no-same-owner ;;
   esac || { make_removable "$_new"; rm -rf "$_new"; die "戻せませんでした（ファイルが壊れているか、ディスクが足りません）。" "Could not restore (the file is damaged or the disk is full)."; }
   chmod -R u+rwX "$_new"
   make_removable "$AVM_ROOTFS"

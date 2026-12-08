@@ -169,11 +169,32 @@ else
   R[ssh]=FAIL; fail "ssh did not start"
 fi
 
-# ---------------------------------------------------------------- backup (restarts the guest by itself)
-log "backup"
-send 'ashikavm backup ci-test'
+# ---------------------------------------------------------------- set-user-ID programs (sudo for users made with adduser)
+log "sudo / su"
+send 'p=$(readlink -f "$(command -v su)" 2>/dev/null); [ -n "$p" ] && [ -u "$p" ] && echo SUID-OK || echo "SUID-MISSING $p"; if command -v sudo >/dev/null && command -v useradd >/dev/null; then useradd -m avmuser 2>/dev/null; echo "avmuser ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/avmuser; chmod 440 /etc/sudoers.d/avmuser; echo "SUDO-AS-USER=$(su avmuser -c "sudo -n id -u" 2>&1 | tail -n 1)"; else echo "SUDO-AS-USER=skip"; fi; echo SUID-END'
+if wait_for 'SUID-END' 120; then
+  grep -q 'SUID-OK\|SUID-MISSING $' "$OUT" || fail "su lost its set-user-ID bit: $(grep -m1 SUID-MISSING "$OUT")"
+  grep -q 'SUDO-AS-USER=0\|SUDO-AS-USER=skip' "$OUT" || fail "sudo does not work for a user made with useradd: $(grep -m1 SUDO-AS-USER "$OUT")"
+else
+  fail "sudo check did not answer"
+fi
+
+# ---------------------------------------------------------------- backup without stopping
+log "live backup"
+send 'ashikavm backup ci-live; echo "LIVE-RC=$?"'
+if wait_for 'LIVE-RC=' 600 && grep -q 'LIVE-RC=0' "$OUT" && compgen -G "$DATA/backups/ci-live.tar.*" >/dev/null; then
+  R[live]="ok ($(du -h "$DATA"/backups/ci-live.tar.* | cut -f1))"
+  # it did not restart: still the first boot
+  [ "$(grep -c 'AshikaVM is ready' "$OUT")" -eq 1 ] || fail "the live backup restarted the guest"
+else
+  fail "live backup"
+fi
+
+# ---------------------------------------------------------------- backup with a stop (restarts the guest by itself)
+log "backup --stop"
+send 'ashikavm backup --stop ci-test'
 if wait_for 'AshikaVM is ready' 600 2 && compgen -G "$DATA/backups/ci-test.tar.*" >/dev/null; then
-  R[backup]="ok ($(du -h "$DATA"/backups/ci-test.tar.* | cut -f1))"
+  R[backup]="ok ($(du -h "$DATA"/backups/ci-test.tar.* | cut -f1)), live ${R[live]:-FAIL}"
 else
   R[backup]=FAIL; fail "backup"
   echo "--- processes while waiting for the backup ---"; docker top "$NAME" -o pid,ppid,stat,wchan:24,etime,args

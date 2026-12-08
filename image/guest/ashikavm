@@ -128,12 +128,21 @@ cmd_ports() {
 
 # ---------------------------------------------------------------- packages
 
+# apt that waits for another install to finish (instead of failing on the lock), never asks questions
+apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=900 "$@"; }
+# Repair what an install that was cut off (the server stopped mid-way) or that failed half-way left behind:
+# "dpkg was interrupted" and "unmet dependencies" would otherwise block every later apt install.
+apt_ready() {
+  DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1
+  apt_get -f install -y -q >/dev/null 2>&1
+  return 0
+}
+
 pkg_install() { # pkg_install apt:"a b" apk:"c" pacman:"d" dnf:"e" zypper:"f" xbps:"g"
   for _spec in "$@"; do
     _pm=${_spec%%:*} _pk=${_spec#*:}
     case $_pm in
-      # an install cut off earlier (the server was stopped mid-way) leaves dpkg "interrupted": finish it first
-      apt) command -v apt-get >/dev/null 2>&1 && { DEBIAN_FRONTEND=noninteractive dpkg --configure -a; DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $_pk; return; } ;;
+      apt) command -v apt-get >/dev/null 2>&1 && { apt_ready; apt_get update -q && apt_get install -y -q --no-install-recommends $_pk; return; } ;;
       apk) command -v apk >/dev/null 2>&1 && { apk add --no-cache $_pk; return; } ;;
       pacman) command -v pacman >/dev/null 2>&1 && { pacman -Sy --noconfirm --needed $_pk; return; } ;;
       dnf) command -v dnf >/dev/null 2>&1 && { dnf install -y $_pk; return; }
@@ -222,7 +231,7 @@ cmd_gui() {
     install)
       say "デスクトップ（Xfce）と VNC を入れます。数百 MB のディスクと、使う間はメモリを多く使います。" "Installing the Xfce desktop and VNC. This needs a few hundred MB of disk, and more memory while it runs."
       # once more on failure: a package that failed to unpack (seen once with apt under proot) usually goes in the second time
-      gui_packages || gui_packages ||
+      gui_packages || gui_packages || gui_packages ||
         fail "デスクトップを入れられませんでした。もう一度: ashikavm gui install" "Could not install the desktop. Try again: ashikavm gui install"
       say "入れました。始めるには: ashikavm gui start ポート番号" "Done. Start it with: ashikavm gui start PORT"
       ;;
@@ -292,6 +301,31 @@ cmd_os() {
   esac
 }
 
+# A backup without stopping: done outside (AshikaVM's start script, which can read the whole system),
+# while everything here keeps running. Waits for the result.
+cmd_backup_live() {
+  [ -f "$STATE/backup.running" ] && fail "バックアップを作っている途中です。終わるまでお待ちください。" "A backup is already being made. Please wait for it to finish."
+  _h=$(cat "$STATE/host.pid" 2>/dev/null)
+  [ -n "$_h" ] || fail "バックアップを頼めませんでした。ashikavm backup --stop をお試しください。" "Could not ask for a backup. Try: ashikavm backup --stop"
+  rm -f "$STATE/backup.result"
+  printf '%s\n' "$1" >"$STATE/live-request"
+  kill -s USR2 "$_h" 2>/dev/null || fail "バックアップを頼めませんでした。ashikavm backup --stop をお試しください。" "Could not ask for a backup. Try: ashikavm backup --stop"
+  say "止めずにバックアップしています…（Ctrl+C で抜けても続きます）" "Backing up without stopping… (it carries on if you leave with Ctrl+C)"
+  _i=0
+  while [ ! -f "$STATE/backup.result" ]; do
+    sleep 2
+    _i=$((_i + 1))
+    # never started (the outside did not answer): give up after a minute
+    [ $_i -ge 30 ] && [ ! -f "$STATE/backup.running" ] && [ ! -f "$STATE/backup.result" ] && fail "バックアップが始まりませんでした。ashikavm backup --stop をお試しください。" "The backup did not start. Try: ashikavm backup --stop"
+  done
+  if [ "$(cat "$STATE/backup.result")" = ok ]; then
+    sed 's/\x1b\[[0-9;]*m//g' "$STATE/backup.log" | tail -n 1
+  else
+    sed 's/\x1b\[[0-9;]*m//g' "$STATE/backup.log" | tail -n 3 >&2
+    exit 1
+  fi
+}
+
 cmd_backups() {
   if ls "$BACKUPS"/*.tar.* >/dev/null 2>&1; then
     ls -lh "$BACKUPS" | awk 'NR > 1 { print "  " $NF "  (" $5 ")" }'
@@ -308,7 +342,8 @@ AshikaVM commands
   ashikavm os                      the installed OS
   ashikavm os list [NAME]          OSes (or versions of one) that can be installed
   ashikavm reinstall NAME [VER]    erase everything and install another OS (asks first)
-  ashikavm backup [NAME]           back up the whole system (restarts once)
+  ashikavm backup [NAME]           back up the whole system while it keeps running
+  ashikavm backup --stop [NAME]    the same, stopped for a moment (safest for databases)
   ashikavm backups                 list backups
   ashikavm restore FILE            go back to a backup (restarts; keeps a backup of now)
   ashikavm backup-delete FILE      delete a backup
@@ -325,7 +360,8 @@ AshikaVM のコマンド
   ashikavm os                      入っている OS
   ashikavm os list [名前]          入れられる OS（名前を付けるとそのバージョン）
   ashikavm reinstall 名前 [版]     全部消して別の OS を入れる（確認あり）
-  ashikavm backup [名前]           まるごとバックアップ（一度再起動します）
+  ashikavm backup [名前]           止めずにまるごとバックアップ
+  ashikavm backup --stop [名前]    いったん止めてバックアップ（データベースはこちらが確実）
   ashikavm backups                 バックアップの一覧
   ashikavm restore ファイル        バックアップに戻す（再起動。今の状態も残します）
   ashikavm backup-delete ファイル  バックアップを消す
@@ -350,7 +386,9 @@ case ${1:-help} in
     confirm "$2"
     request reinstall "$2" "${3:-auto}"
     ;;
-  backup) request backup "${2:-}" ;;
+  backup)
+    if [ "${2:-}" = --stop ]; then request backup "${3:-}"; else cmd_backup_live "${2:-}"; fi
+    ;;
   backups) cmd_backups ;;
   restore)
     [ -n "${2:-}" ] && [ -f "$BACKUPS/$(basename "$2")" ] || fail "バックアップを指定してください（一覧: ashikavm backups）。" "Give a backup file (list: ashikavm backups)."

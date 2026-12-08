@@ -22,6 +22,26 @@ if ! grep -qE '^[0-9a-f]{32}$' /etc/machine-id 2>/dev/null; then
 fi
 [ -d /var/lib/dbus ] && [ ! -e /var/lib/dbus/machine-id ] && ln -s /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null
 
+# Systems installed by older AshikaVM lost the set-user-ID bit of sudo, su, passwd… (unpacked without -p),
+# so a user made with adduser could not use sudo. Put it back once on the usual ones.
+if [ ! -f /etc/ashikavm/suid.done ]; then
+  for _f in sudo su passwd chsh chfn newgrp gpasswd mount umount fusermount fusermount3 pkexec sudo-rs su-rs; do
+    for _d in /usr/bin /bin /usr/sbin /sbin /usr/lib/cargo/bin; do
+      _p=$(readlink -f "$_d/$_f" 2>/dev/null)
+      [ -n "$_p" ] && [ -f "$_p" ] && chmod u+s "$_p" 2>/dev/null
+    done
+  done
+  for _p in /usr/lib/dbus-1.0/dbus-daemon-launch-helper /usr/lib/openssh/ssh-keysign /usr/libexec/openssh/ssh-keysign /usr/lib/polkit-1/polkit-agent-helper-1; do
+    [ -f "$_p" ] && chmod u+s "$_p" 2>/dev/null
+  done
+  : >/etc/ashikavm/suid.done
+fi
+
+# A package install cut off by a stop leaves dpkg "interrupted": finish it in the background.
+if [ -d /var/lib/dpkg/updates ] && [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
+  (DEBIAN_FRONTEND=noninteractive dpkg --configure -a >>/var/log/ashikavm/dpkg-recover.log 2>&1 </dev/null &)
+fi
+
 if [ -f /etc/ashikavm/firstboot ]; then
   sh /opt/ashikavm/guest/firstboot && rm -f /etc/ashikavm/firstboot
 fi
@@ -49,6 +69,8 @@ echo "AshikaVM is ready"
 
 cd /root 2>/dev/null || cd /
 # The shell runs as a child (not exec), so that after "exit" the services can be stopped cleanly.
-if command -v bash >/dev/null 2>&1; then bash -l; else sh -l; fi
+# The panel's console takes typed lines, so package questions (full-screen dialogs) could never be answered
+# there and would hang the install: answer them with the defaults. Over SSH they are asked as usual.
+if command -v bash >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive bash -l; else DEBIAN_FRONTEND=noninteractive sh -l; fi
 /opt/ashikavm/guest/systemctl __shutdown >/dev/null 2>&1
 exit 0

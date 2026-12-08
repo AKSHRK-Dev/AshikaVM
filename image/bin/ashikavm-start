@@ -153,6 +153,23 @@ stop_guest() {
   finish_guest
 }
 
+# A backup without stopping, asked from inside ("ashikavm backup"): the guest writes the name to
+# live-request and sends USR2. It runs in the background here; the guest waits for backup.result.
+live_backup() {
+  [ -f "$AVM_STATE/live-request" ] || return 0
+  _lname=$(head -n 1 "$AVM_STATE/live-request")
+  rm -f "$AVM_STATE/live-request"
+  [ -f "$AVM_STATE/backup.running" ] && return 0
+  : >"$AVM_STATE/backup.running"
+  rm -f "$AVM_STATE/backup.result"
+  (
+    trap - TERM INT HUP USR1 USR2
+    if backup_create "$_lname" live >"$AVM_STATE/backup.log" 2>&1; then _r=ok; else _r=fail; fi
+    echo "$_r" >"$AVM_STATE/backup.result"
+    rm -f "$AVM_STATE/backup.running"
+  ) </dev/null &
+}
+
 run_guest() {
   refresh_guest_files
   # A background job would normally get /dev/null as its input; keep the console attached.
@@ -164,12 +181,13 @@ run_guest() {
   echo "$$" >"$AVM_STATE/host.pid"
   trap 'stop_guest' TERM INT HUP
   trap 'finish_guest' USR1
+  trap 'live_backup' USR2
   _rc=0
   while kill -0 "$_pid" 2>/dev/null; do
     wait "$_pid"
     _rc=$?
   done
-  trap - TERM INT HUP USR1
+  trap - TERM INT HUP USR1 USR2
   rm -f "$AVM_STATE/proot.pid" "$AVM_STATE/host.pid"
   return "$_rc"
 }
@@ -207,6 +225,9 @@ else
       "The OS in the settings ($OS_DISTRO) differs from the installed one ($_now). To switch, run inside: ashikavm reinstall $OS_DISTRO"
   fi
 fi
+
+# a backup cut off by a stop leaves a half-written file and its marks: clear them
+rm -f "$AVM_BACKUPS"/*.part "$AVM_STATE/backup.running" "$AVM_STATE/live-request"
 
 # memory, CPUs, uptime and load as this server's own (lib/procfs.sh)
 procfs_prepare
