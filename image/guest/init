@@ -41,6 +41,8 @@ fi
 # see that a user is in "sudo" or "wheel" (Ubuntu's sudo-rs looks them up itself). Let it look them up too.
 # Also when sudo is installed later (apt hook; other package managers: at the next start).
 cat >/etc/ashikavm/sudo-groups.sh <<'EOF'
+# openSUSE keeps the default under /usr/etc: start from it
+if [ ! -f /etc/sudo.conf ] && [ -f /usr/etc/sudo.conf ]; then cp /usr/etc/sudo.conf /etc/sudo.conf; fi
 if [ -f /etc/sudo.conf ] && ! grep -q '^Set group_source' /etc/sudo.conf; then echo 'Set group_source dynamic' >>/etc/sudo.conf; fi
 EOF
 sh /etc/ashikavm/sudo-groups.sh
