@@ -139,12 +139,12 @@ wait_for 'PORTS-END' 30 && R[ports]=ok || { R[ports]=FAIL; fail "ashikavm ports"
 
 # ---------------------------------------------------------------- /proc shows this server, not the host (lib/procfs.sh)
 log "/proc"
-send 'echo "PROCFS mem=$(awk "/^MemTotal/ { print \$2 }" /proc/meminfo) cpus=$(grep -c "^cpu[0-9]" /proc/stat) up=$(cut -d. -f1 /proc/uptime) online=$(cat /sys/devices/system/cpu/online) load=$(cut -d" " -f1 /proc/loadavg) END"'
+send 'echo "PROCFS mem=$(awk "/^MemTotal/ { print \$2 }" /proc/meminfo) cpus=$(grep -c "^cpu[0-9]" /proc/stat) swap=$(awk "/^SwapTotal/ { print \$2 }" /proc/meminfo) up=$(cut -d. -f1 /proc/uptime) online=$(cat /sys/devices/system/cpu/online) load=$(cut -d" " -f1 /proc/loadavg) END"'
 if wait_for 'PROCFS mem=.* END' 30; then
   PROCLINE=$(grep -m1 'PROCFS mem=' "$OUT" | tr -d '\r')
   echo "$PROCLINE"
   # 512 MB, 1 CPU (the limits given to docker run), up for less than an hour
-  case $PROCLINE in *"mem=524288 cpus=1 "*"online=0 "*) ;; *) fail "/proc does not show this server's own memory and CPUs: $PROCLINE" ;; esac
+  case $PROCLINE in *"mem=524288 cpus=1 swap=0 "*"online=0 "*) ;; *) fail "/proc does not show this server's own memory and CPUs: $PROCLINE" ;; esac
   _up=$(printf '%s\n' "$PROCLINE" | sed -n 's/.* up=\([0-9]*\) .*/\1/p')
   [ "${_up:-99999}" -lt 3600 ] || fail "/proc/uptime shows the host's uptime: $PROCLINE"
 else
@@ -171,10 +171,11 @@ fi
 
 # ---------------------------------------------------------------- set-user-ID programs (sudo for users made with adduser)
 log "sudo / su"
-send 'p=$(readlink -f "$(command -v su)" 2>/dev/null); [ -n "$p" ] && [ -u "$p" ] && echo SUID-OK || echo "SUID-MISSING $p"; if command -v sudo >/dev/null && command -v useradd >/dev/null; then useradd -m avmuser 2>/dev/null; echo "avmuser ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/avmuser; chmod 440 /etc/sudoers.d/avmuser; echo "SUDO-AS-USER=$(su avmuser -c "sudo -n id -u" 2>&1 | tail -n 1)"; else echo "SUDO-AS-USER=skip"; fi; echo SUID-END'
+send 'p=$(readlink -f "$(command -v su)" 2>/dev/null); [ -n "$p" ] && [ -u "$p" ] && echo SUID-OK || echo "SUID-MISSING $p"; if command -v sudo >/dev/null && command -v useradd >/dev/null; then useradd -m avmuser 2>/dev/null; echo "avmuser ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/avmuser; chmod 440 /etc/sudoers.d/avmuser; echo "SUDO-AS-USER=$(su avmuser -c "sudo -n id -u" 2>&1 | tr "\n" " ")END"; else echo "SUDO-AS-USER=skip END"; fi; echo SUID-END'
 if wait_for 'SUID-END' 120; then
   grep -q 'SUID-OK\|SUID-MISSING $' "$OUT" || fail "su lost its set-user-ID bit: $(grep -m1 SUID-MISSING "$OUT")"
-  grep -q 'SUDO-AS-USER=0\|SUDO-AS-USER=skip' "$OUT" || fail "sudo does not work for a user made with useradd: $(grep -m1 SUDO-AS-USER "$OUT")"
+  # exactly "0", with no warnings (audit, host name) on the way. Plamo's su refuses on its own: not offered on the panel
+  [ "$DISTRO" = plamo ] || grep -q 'SUDO-AS-USER=0 END\|SUDO-AS-USER=skip END' "$OUT" || fail "sudo does not work for a user made with useradd: $(grep -m1 SUDO-AS-USER "$OUT")"
 else
   fail "sudo check did not answer"
 fi

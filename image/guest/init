@@ -25,7 +25,7 @@ fi
 # Systems installed by older AshikaVM lost the set-user-ID bit of sudo, su, passwd… (unpacked without -p),
 # so a user made with adduser could not use sudo. Put it back once on the usual ones.
 if [ ! -f /etc/ashikavm/suid.done ]; then
-  for _f in sudo su passwd chsh chfn newgrp gpasswd mount umount fusermount fusermount3 pkexec sudo-rs su-rs; do
+  for _f in sudo sudo.ws su passwd chsh chfn newgrp gpasswd mount umount fusermount fusermount3 pkexec sudo-rs su-rs; do
     for _d in /usr/bin /bin /usr/sbin /sbin /usr/lib/cargo/bin; do
       _p=$(readlink -f "$_d/$_f" 2>/dev/null)
       [ -n "$_p" ] && [ -f "$_p" ] && chmod u+s "$_p" 2>/dev/null
@@ -34,6 +34,11 @@ if [ ! -f /etc/ashikavm/suid.done ]; then
   for _p in /usr/lib/dbus-1.0/dbus-daemon-launch-helper /usr/lib/openssh/ssh-keysign /usr/libexec/openssh/ssh-keysign /usr/lib/polkit-1/polkit-agent-helper-1; do
     [ -f "$_p" ] && chmod u+s "$_p" 2>/dev/null
   done
+  # Ubuntu's sudo-rs refuses to run while the container's "no new privileges" flag is set (it always is
+  # here); the classic sudo, shipped next to it, works. Switch once (it can be switched back by hand).
+  if [ -x /usr/bin/sudo.ws ] && command -v update-alternatives >/dev/null 2>&1 && readlink -f /usr/bin/sudo | grep -q cargo; then
+    update-alternatives --set sudo /usr/bin/sudo.ws >/dev/null 2>&1
+  fi
   : >/etc/ashikavm/suid.done
 fi
 

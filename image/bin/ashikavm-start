@@ -73,6 +73,11 @@ handle_request() {
 
 # Settings copied into the guest at every start (they can change between starts).
 refresh_guest_files() {
+  # the container's host name must resolve (sudo and others look it up)
+  _hn=$(hostname 2>/dev/null)
+  if [ -n "$_hn" ] && [ -f "$AVM_ROOTFS/etc/hosts" ] && ! grep -qw "$_hn" "$AVM_ROOTFS/etc/hosts"; then
+    printf '127.0.1.1\t%s\n' "$_hn" >>"$AVM_ROOTFS/etc/hosts"
+  fi
   if [ -r /etc/resolv.conf ] && grep -q nameserver /etc/resolv.conf; then
     cp /etc/resolv.conf "$AVM_ROOTFS/etc/resolv.conf"
   else
