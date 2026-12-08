@@ -1,27 +1,37 @@
-AshikaVM: the kernel's audit socket (AF_NETLINK, NETLINK_AUDIT) needs a real CAP_AUDIT_WRITE, which the
-container never has. Answer "not supported" (as on a system without audit), so that sudo and others
-skip it quietly instead of printing "unable to send audit message" on every use. Applies to every CPU.
+AshikaVM: two things the fake root (fake_id0) answers, for programs that check for real privileges.
+- The kernel's audit socket (AF_NETLINK, NETLINK_AUDIT) needs a real CAP_AUDIT_WRITE, which the container never
+  has: answer "not supported" (as on a system without audit), so sudo does not print "unable to send audit
+  message" on every use.
+- prctl(PR_GET_NO_NEW_PRIVS): the container runs with no-new-privileges, but set-user-ID programs are emulated
+  here anyway. Report it off, or sudo-rs (Ubuntu's sudo) refuses to run.
+Applies to every CPU.
 
 --- a/src/extension/fake_id0/fake_id0.c	2026-12-08 17:56:14.415821840 +0900
-+++ b/src/extension/fake_id0/fake_id0.c	2026-12-08 17:56:14.426347102 +0900
-@@ -31,6 +31,8 @@
++++ b/src/extension/fake_id0/fake_id0.c	2026-12-08 18:03:32.451063347 +0900
+@@ -31,6 +31,13 @@
  #include <string.h>		/* memcpy(3), */
  #include <stdlib.h>		/* strtol(3), */
  #include <linux/auxvec.h>	/* AT_,  */
 +#include <sys/socket.h>		/* AF_NETLINK, */
 +#include <linux/netlink.h>	/* NETLINK_AUDIT, */
++#include <sys/prctl.h>		/* PR_GET_NO_NEW_PRIVS, */
++
++#ifndef PR_GET_NO_NEW_PRIVS
++#define PR_GET_NO_NEW_PRIVS 39
++#endif
  
  #include "extension/extension.h"
  #include "syscall/syscall.h"
-@@ -119,6 +121,7 @@
+@@ -119,6 +126,8 @@
      { PR_setresuid32, FILTER_SYSEXIT },
      { PR_setuid, FILTER_SYSEXIT },
      { PR_setuid32, FILTER_SYSEXIT },
 +    { PR_socket, FILTER_SYSEXIT },
++    { PR_prctl, FILTER_SYSEXIT },
      { PR_setxattr, FILTER_SYSEXIT },
      { PR_setdomainname, FILTER_SYSEXIT },
      { PR_sethostname, FILTER_SYSEXIT },
-@@ -266,6 +269,16 @@
+@@ -266,6 +275,16 @@
  	set_sysnum(tracee, PR_void);
  	return 0;
  
@@ -38,7 +48,7 @@ skip it quietly instead of printing "unable to send audit message" on every use.
      case PR_chown:
      case PR_chown32:
      case PR_lchown:
-@@ -583,6 +596,12 @@
+@@ -583,6 +602,21 @@
  	POKE_MEM_ID(SYSARG_3, sgid);
  	return 0;
  
@@ -46,6 +56,15 @@ skip it quietly instead of printing "unable to send audit message" on every use.
 +	if (peek_reg(tracee, ORIGINAL, SYSARG_1) == AF_NETLINK
 +	    && peek_reg(tracee, ORIGINAL, SYSARG_3) == NETLINK_AUDIT)
 +		poke_reg(tracee, SYSARG_RESULT, (word_t) -EPROTONOSUPPORT);
++	return 0;
++
++    case PR_prctl:
++	/* AshikaVM: set-user-ID programs are emulated here, so the
++	 * container's "no new privileges" flag does not stop them.
++	 * Report it off, or sudo-rs refuses to run.  */
++	if (peek_reg(tracee, ORIGINAL, SYSARG_1) == PR_GET_NO_NEW_PRIVS
++	    && (int) peek_reg(tracee, CURRENT, SYSARG_RESULT) >= 0)
++		poke_reg(tracee, SYSARG_RESULT, 0);
 +	return 0;
 +
      case PR_setdomainname:

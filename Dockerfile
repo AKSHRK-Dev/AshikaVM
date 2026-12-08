@@ -10,9 +10,9 @@ ARG PROOT_VERSION=v5.5.0
 RUN apk add --no-cache build-base linux-headers bsd-compat-headers talloc-dev pkgconf git
 RUN git clone --depth 1 --branch "${PROOT_VERSION}" https://github.com/proot-me/proot.git /src
 # RISC-V is not in the official proot yet: apply AshikaVM's port (proot/riscv64.patch) for riscv64 only.
-# Every CPU: the audit socket reads as "not supported" (proot/netlink-audit.patch), so sudo does not warn.
+# Every CPU: proot/fake-root.patch (no audit warning from sudo; sudo-rs runs under no-new-privileges).
 COPY proot/ /patches/
-RUN git -C /src apply /patches/netlink-audit.patch \
+RUN git -C /src apply /patches/fake-root.patch \
  && if [ "$(uname -m)" = riscv64 ]; then git -C /src apply /patches/riscv64.patch; fi
 WORKDIR /src/src
 RUN make -j"$(nproc)" WITHOUT_PYTHON=1 proot \
