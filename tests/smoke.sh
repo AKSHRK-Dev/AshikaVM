@@ -174,8 +174,17 @@ log "sudo / su"
 send 'p=$(readlink -f "$(command -v su)" 2>/dev/null); [ -n "$p" ] && [ -u "$p" ] && echo SUID-OK || echo "SUID-MISSING $p"; if command -v sudo >/dev/null && command -v useradd >/dev/null && command -v chpasswd >/dev/null; then useradd -m avmuser 2>/dev/null; echo "avmuser:Ci-pass-123" | chpasswd; usermod -aG sudo avmuser 2>/dev/null || usermod -aG wheel avmuser 2>/dev/null; echo "SUDO-AS-USER=$(su avmuser -c "echo Ci-pass-123 | sudo -S -p \"\" id -u" 2>&1 | tr "\n" " ")END"; else echo "SUDO-AS-USER=skip END"; fi; echo SUID-END'
 if wait_for 'SUID-END' 120; then
   grep -q 'SUID-OK\|SUID-MISSING $' "$OUT" || fail "su lost its set-user-ID bit: $(grep -m1 SUID-MISSING "$OUT")"
-  # exactly "0", with no warnings (audit, host name) on the way. Plamo's su refuses on its own: not offered on the panel
-  [ "$DISTRO" = plamo ] || grep -q 'SUDO-AS-USER=0 END\|SUDO-AS-USER=skip END' "$OUT" || fail "sudo does not work for a user made with useradd: $(grep -m1 SUDO-AS-USER "$OUT")"
+  # ends in "0" (the first-use lecture and the password prompt may come before it), with none of the warnings
+  # this was about. Skipped: Plamo (its su refuses on its own; not offered on the panel) and openSUSE (its sudo
+  # asks for root's password by default, targetpw).
+  SUDOLINE=$(grep -m1 SUDO-AS-USER "$OUT" | tr -d '\r')
+  case $DISTRO in
+    plamo | opensuse) ;;
+    *)
+      case $SUDOLINE in *"SUDO-AS-USER=skip END"* | *" 0 END"* | *"=0 END"*) ;; *) fail "sudo does not work for a user in the sudo/wheel group: $SUDOLINE" ;; esac
+      case $SUDOLINE in *"audit message"* | *"unable to resolve"* | *"no new privileges"* | *"not in the sudoers"*) fail "sudo warned: $SUDOLINE" ;; esac
+      ;;
+  esac
 else
   fail "sudo check did not answer"
 fi
