@@ -37,6 +37,17 @@ if [ ! -f /etc/ashikavm/suid.done ]; then
   : >/etc/ashikavm/suid.done
 fi
 
+# Groups: proot does not keep the extra groups a program sets (setgroups), so the classic sudo would not
+# see that a user is in "sudo" or "wheel" (Ubuntu's sudo-rs looks them up itself). Let it look them up too.
+# Also when sudo is installed later (apt hook; other package managers: at the next start).
+cat >/etc/ashikavm/sudo-groups.sh <<'EOF'
+if [ -f /etc/sudo.conf ] && ! grep -q '^Set group_source' /etc/sudo.conf; then echo 'Set group_source dynamic' >>/etc/sudo.conf; fi
+EOF
+sh /etc/ashikavm/sudo-groups.sh
+if [ -d /etc/apt/apt.conf.d ] && [ ! -f /etc/apt/apt.conf.d/99ashikavm-sudo ]; then
+  echo 'DPkg::Post-Invoke { "sh /etc/ashikavm/sudo-groups.sh || true"; };' >/etc/apt/apt.conf.d/99ashikavm-sudo
+fi
+
 # A package install cut off by a stop leaves dpkg "interrupted": finish it in the background.
 if [ -d /var/lib/dpkg/updates ] && [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then
   (DEBIAN_FRONTEND=noninteractive dpkg --configure -a >>/var/log/ashikavm/dpkg-recover.log 2>&1 </dev/null &)

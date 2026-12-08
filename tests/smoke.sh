@@ -171,7 +171,7 @@ fi
 
 # ---------------------------------------------------------------- set-user-ID programs (sudo for users made with adduser)
 log "sudo / su"
-send 'p=$(readlink -f "$(command -v su)" 2>/dev/null); [ -n "$p" ] && [ -u "$p" ] && echo SUID-OK || echo "SUID-MISSING $p"; if command -v sudo >/dev/null && command -v useradd >/dev/null; then useradd -m avmuser 2>/dev/null; echo "avmuser ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/avmuser; chmod 440 /etc/sudoers.d/avmuser; echo "SUDO-AS-USER=$(su avmuser -c "sudo -n id -u" 2>&1 | tr "\n" " ")END"; else echo "SUDO-AS-USER=skip END"; fi; echo SUID-END'
+send 'p=$(readlink -f "$(command -v su)" 2>/dev/null); [ -n "$p" ] && [ -u "$p" ] && echo SUID-OK || echo "SUID-MISSING $p"; if command -v sudo >/dev/null && command -v useradd >/dev/null && command -v chpasswd >/dev/null; then useradd -m avmuser 2>/dev/null; echo "avmuser:Ci-pass-123" | chpasswd; usermod -aG sudo avmuser 2>/dev/null || usermod -aG wheel avmuser 2>/dev/null; echo "SUDO-AS-USER=$(su avmuser -c "echo Ci-pass-123 | sudo -S -p \"\" id -u" 2>&1 | tr "\n" " ")END"; else echo "SUDO-AS-USER=skip END"; fi; echo SUID-END'
 if wait_for 'SUID-END' 120; then
   grep -q 'SUID-OK\|SUID-MISSING $' "$OUT" || fail "su lost its set-user-ID bit: $(grep -m1 SUID-MISSING "$OUT")"
   # exactly "0", with no warnings (audit, host name) on the way. Plamo's su refuses on its own: not offered on the panel
