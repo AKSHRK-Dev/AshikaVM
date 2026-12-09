@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AshikaVM details</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=block" rel="stylesheet">
+<style>
+  /* Long description image for BuiltByBit and the README. Render at 1440 px wide, scale 2. */
+  :root {
+    --bg: #0b0f14;
+    --panel: #141a21;
+    --panel-2: #1b222b;
+    --line: #26303b;
+    --ink: #f2f5f8;
+    --ink-2: #a9b3bf;
+    --ink-3: #6b7685;
+    --cyan: #36d6e7;
+    --green: #7ee08a;
+    --amber: #ffcc66;
+    --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--ink); font-family: var(--font); }
+  .page { width: 1440px; padding: 56px; display: grid; gap: 32px; }
+
+  .card { position: relative; overflow: hidden; background: var(--panel); border: 2px solid var(--line); border-radius: 32px; padding: 56px 60px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+  .split { display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; }
+
+  h2 { font-size: 52px; line-height: 1.12; font-weight: 400; letter-spacing: -0.01em; }
+  h2 b { font-weight: 800; }
+  h2 em { font-style: normal; color: var(--cyan); font-weight: 800; }
+  h3 { font-size: 36px; font-weight: 800; letter-spacing: -0.01em; }
+  .note { color: var(--ink-3); font-size: 24px; margin-top: 16px; font-style: italic; }
+  .desc { color: var(--ink-2); font-size: 24px; line-height: 1.5; margin-top: 12px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 14px; }
+  .chip { background: var(--panel-2); border: 2px solid var(--line); border-radius: 16px; padding: 14px 22px; font-size: 24px; font-weight: 600; }
+  .chip.dim { color: var(--ink-3); font-weight: 400; }
+  .chip i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 12px; vertical-align: 1px; }
+
+  .term { background: #0d1217; border: 2px solid var(--line); border-radius: 20px; overflow: hidden; font-family: var(--mono); }
+  .term .bar { display: flex; gap: 10px; padding: 14px 18px; border-bottom: 2px solid var(--line); }
+  .term .bar i { width: 13px; height: 13px; border-radius: 50%; background: var(--line); }
+  .term pre { font-family: inherit; font-size: 19px; line-height: 1.6; color: var(--ink-2); padding: 18px 24px 22px; white-space: pre; }
+  .p { color: var(--green); }
+  .c { color: var(--ink); }
+  .t { color: var(--cyan); font-weight: 700; }
+  .k { color: var(--ink-3); }
+  .a { color: var(--amber); }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: 1.4fr 1fr; gap: 40px; align-items: center; padding: 72px 64px; }
+  .hero::before { content: ""; position: absolute; inset: 0; background-image: radial-gradient(circle, #1f2731 1.8px, transparent 1.9px); background-size: 34px 34px; }
+  .hero > * { position: relative; }
+  .logo { font-size: 64px; font-weight: 800; letter-spacing: -0.02em; }
+  .logo span { color: var(--cyan); }
+  .hero h1 { font-size: 92px; line-height: 1.04; font-weight: 400; letter-spacing: -0.025em; margin-top: 30px; }
+  .hero h1 b { font-weight: 800; }
+  .hero .lead { font-size: 28px; color: var(--ink-2); margin-top: 26px; line-height: 1.45; }
+  .distros { display: grid; gap: 12px; }
+  .distros .chip { font-size: 26px; padding: 14px 24px; }
+
+  .feature .term { margin-bottom: 30px; }
+  .feature .term pre { font-size: 18px; }
+
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-top: 30px; }
+  .stat { background: var(--panel-2); border: 2px solid var(--line); border-radius: 20px; padding: 24px 26px; }
+  .stat b { display: block; font-size: 44px; font-weight: 800; color: var(--cyan); letter-spacing: -0.02em; }
+  .stat span { display: block; color: var(--ink-2); font-size: 21px; margin-top: 6px; line-height: 1.35; }
+
+  .price { font-size: 76px; font-weight: 800; letter-spacing: -0.02em; }
+  .price small { font-size: 28px; color: var(--ink-3); font-weight: 400; font-style: italic; margin-left: 10px; }
+  .small { font-size: 22px; color: var(--ink-2); line-height: 1.55; }
+  .foot { display: grid; grid-template-columns: 1fr 2px 1fr; gap: 48px; }
+  .foot .rule { background: var(--line); }
+  .foot h3 { font-size: 30px; margin-bottom: 16px; }
+  .mono { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- 1. hero -->
+  <section class="card hero">
+    <div>
+      <div class="logo">Ashika<span>VM</span></div>
+      <h1>Real <b>Linux servers</b> inside <b>Pterodactyl</b></h1>
+      <p class="lead">Root access, systemd-style services, SSH and a desktop. As a real KVM virtual machine when the node allows it, and without any privileges when it does not.</p>
+    </div>
+    <div class="distros">
+      <span class="chip"><i style="background:#e95420"></i>Ubuntu</span>
+      <span class="chip"><i style="background:#d70a53"></i>Debian</span>
+      <span class="chip"><i style="background:#51a2da"></i>Fedora</span>
+      <span class="chip"><i style="background:#10b981"></i>Rocky Linux</span>
+      <span class="chip"><i style="background:#1793d1"></i>Arch Linux</span>
+      <span class="chip"><i style="background:#0d597f"></i>Alpine</span>
+      <span class="chip dim">+ 15 more distros and Windows</span>
+    </div>
+  </section>
+
+  <!-- 2. console -->
+  <section class="card split">
+    <div class="term">
+      <div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="t">[AshikaVM]</span> Ubuntu 26.04 LTS / 2 CPUs / 2 GB
+<span class="t">[AshikaVM]</span> SSH: port 25565 (root)
+Ubuntu 26.04.1 LTS ashikavm ttyS0
+ashikavm login: root (automatic login)
+<span class="p">root@ashikavm:~#</span> <span class="c">ashikavm status</span>
+<span class="k">OS       </span> Ubuntu 26.04 LTS (KVM)
+<span class="k">CPU      </span> 2   <span class="k">memory</span> 2048 MB
+<span class="k">disk     </span> 34.0 GB (2.1 GB used)
+<span class="k">ports    </span> 25565 → 22 (SSH), 25566 → VNC
+<span class="p">root@ashikavm:~#</span> <span class="c">apt install -y nginx</span></pre>
+    </div>
+    <div>
+      <h2>Control everything from the <b>Pterodactyl console</b></h2>
+      <p class="note">(or log in with SSH on your server's port)</p>
+    </div>
+  </section>
+
+  <!-- 3. two modes -->
+  <section class="grid2">
+    <div class="card feature">
+      <div class="term"><div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="t">[AshikaVM]</span> v0.2.0 (amd64, <span class="a">KVM</span>)
+<span class="t">[AshikaVM]</span> Checksum verified.
+<span class="t">[AshikaVM]</span> Installed, with a 34.0 GB disk.
+<span class="t">[AshikaVM]</span> AshikaVM is ready</pre></div>
+      <h3>KVM mode: real virtual machines</h3>
+      <p class="desc">With /dev/kvm on the node, each server is a full VM from the distro's official cloud image: its own kernel and init, and Windows from your own ISO (UEFI + TPM&nbsp;2.0).</p>
+    </div>
+    <div class="card feature">
+      <div class="term"><div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="t">[AshikaVM]</span> v0.2.0 (amd64)
+<span class="k">user      </span> container (not root)
+<span class="k">caps      </span> all dropped
+<span class="k">idle      </span> 3 MB · 0% CPU
+<span class="t">[AshikaVM]</span> AshikaVM is ready</pre></div>
+      <h3>No KVM? It still runs</h3>
+      <p class="desc">On any node, AshikaVM falls back to proot: a full Linux as a fake root, in a non-root, read-only container with every capability dropped.</p>
+    </div>
+  </section>
+
+  <!-- 4. backups / autologin -->
+  <section class="grid2">
+    <div class="card feature">
+      <div class="term"><div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="p">root@ashikavm:~#</span> <span class="c">ashikavm backup daily</span>
+Backing up: daily
+  48%
+Done: daily (684 MB)
+<span class="p">root@ashikavm:~#</span> <span class="c">ashikavm restore daily</span></pre></div>
+      <h3>Live backups</h3>
+      <p class="desc">Snapshot the whole system without stopping it, list, restore or delete backups from inside. Reinstall or switch OS any time.</p>
+    </div>
+    <div class="card feature">
+      <div class="term"><div class="bar"><i></i><i></i><i></i></div>
+<pre>Debian GNU/Linux 13 ashikavm ttyS0
+
+ashikavm login: root (automatic login)
+<span class="p">root@ashikavm:~#</span> <span class="c">systemctl enable --now nginx</span>
+<span class="p">root@ashikavm:~#</span> <span class="c">free -h</span>  <span class="k"># your plan</span></pre></div>
+      <h3>Feels like a real server</h3>
+      <p class="desc">Root login on the console, services that start on boot, and top / free showing your own CPU and memory.</p>
+    </div>
+  </section>
+
+  <!-- 5. startup tab -->
+  <section class="card split">
+    <h2>Set up the server<br>from the <b>startup tab</b></h2>
+    <div class="chips">
+      <span class="chip">OS &amp; version</span>
+      <span class="chip">Root password</span>
+      <span class="chip">SSH keys</span>
+      <span class="chip">Desktop (Xfce)</span>
+      <span class="chip">Disk size</span>
+      <span class="chip">Windows ISO URL</span>
+      <span class="chip">English / 日本語</span>
+      <span class="chip dim">and more…</span>
+    </div>
+  </section>
+
+  <!-- 6. access -->
+  <section class="card split">
+    <div class="chips">
+      <span class="chip">Panel console</span>
+      <span class="chip">SSH</span>
+      <span class="chip">VNC</span>
+      <span class="chip">Remote Desktop (Windows)</span>
+      <span class="chip">Port forwarding</span>
+    </div>
+    <h2>Reach it <b>your way</b></h2>
+  </section>
+
+  <!-- 7. tested -->
+  <section class="card">
+    <h2><b>Tested on every change</b></h2>
+    <p class="desc">Every build boots each distribution under the same restrictions a locked-down panel uses.</p>
+    <div class="stats">
+      <div class="stat"><b>21</b><span>distros in proot,<br>amd64 and arm64</span></div>
+      <div class="stat"><b>~15 s</b><span>from start to SSH<br>as a KVM VM</span></div>
+      <div class="stat"><b>1–2 s</b><span>restart in proot<br>mode</span></div>
+      <div class="stat"><b>0%</b><span>CPU while idle<br>in proot mode</span></div>
+    </div>
+  </section>
+
+  <!-- 8. panel / price -->
+  <section class="grid2">
+    <div class="card">
+      <h2><b>Just an egg</b></h2>
+      <div class="chips" style="margin-top:30px; flex-direction:column; align-items:flex-start">
+        <span class="chip" style="font-weight:400">Import it like any other egg</span>
+        <span class="chip" style="font-weight:400">Pterodactyl · Pelican · ASHIKA</span>
+        <span class="chip" style="font-weight:400">KVM mode needs /dev/kvm passed to the container</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="price">Free<small>/ open source</small></div>
+      <p class="desc" style="font-size:26px; margin-top:22px">MIT licensed. Read every line, change what you like, run it on as many nodes as you want.</p>
+      <p class="desc mono" style="font-size:22px; margin-top:22px; color:var(--cyan)">github.com/AKSHRK-Dev/AshikaVM</p>
+    </div>
+  </section>
+
+  <!-- 9. fine print -->
+  <section class="card foot">
+    <div>
+      <h3>Support</h3>
+      <p class="small">Questions and bug reports through GitHub issues. Made and used in production by ASHIKA Network.</p>
+    </div>
+    <div class="rule"></div>
+    <div>
+      <h3>License</h3>
+      <p class="small">MIT. Windows is not included: bring your own installer and license. Distribution images are downloaded from their official sources and checked against published checksums.</p>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
