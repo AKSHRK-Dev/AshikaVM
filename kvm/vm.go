@@ -243,11 +243,39 @@ func (v *vm) vncProxy() {
 		return
 	}
 	v.vncLn = ln
+	// the port is public and VNC passwords are short: at most 20 new connections a minute from one address
+	var mu sync.Mutex
+	recent := map[string][]time.Time{}
+	allow := func(addr net.Addr) bool {
+		host, _, _ := net.SplitHostPort(addr.String())
+		now := time.Now()
+		mu.Lock()
+		defer mu.Unlock()
+		keep := recent[host][:0]
+		for _, at := range recent[host] {
+			if now.Sub(at) < time.Minute {
+				keep = append(keep, at)
+			}
+		}
+		if len(keep) >= 20 {
+			recent[host] = keep
+			return false
+		}
+		recent[host] = append(keep, now)
+		if len(recent) > 4096 { // forget everyone rather than grow without end
+			recent = map[string][]time.Time{}
+		}
+		return true
+	}
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
+			}
+			if !allow(conn.RemoteAddr()) {
+				conn.Close()
+				continue
 			}
 			go func() {
 				defer conn.Close()

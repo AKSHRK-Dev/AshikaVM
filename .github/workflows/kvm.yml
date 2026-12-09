@@ -49,7 +49,7 @@ jobs:
       - name: summary header
         run: |
           {
-            echo "| distro | release | OS | install | boot to SSH | 2nd start | guest | idle memory / CPU | shell loop | 3000 files | 1000 programs | read /usr | dd 512MB direct | stop | result |"
+            echo "| distro | release | OS | install | boot to SSH | 2nd start | guest | idle memory / CPU | shell loop | 3000 files | 1000 programs | walk /usr | dd 512MB direct | stop | result |"
             echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: end-to-end test
@@ -80,3 +80,51 @@ jobs:
         run: docker build --target runtime -t ashikavm:test .
       - name: speed in proot
         run: bash tests/speed-proot.sh ashikavm:test ubuntu noble
+
+  # ghcr.io/akshrk-dev/ashikavm:kvm (amd64 and arm64), main and version tags only, after the tests pass
+  publish:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    needs: [test, windows-boot]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build and push ${{ matrix.arch }}
+        run: |
+          docker build --target kvm -t "ghcr.io/akshrk-dev/ashikavm:kvm-build-${{ matrix.arch }}" .
+          docker push "ghcr.io/akshrk-dev/ashikavm:kvm-build-${{ matrix.arch }}"
+
+  manifest:
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: multi-arch tag kvm
+        run: |
+          img=ghcr.io/akshrk-dev/ashikavm
+          tags="-t $img:kvm"
+          case "$GITHUB_REF" in refs/tags/v*) tags="$tags -t $img:kvm-${GITHUB_REF#refs/tags/v}" ;; esac
+          docker buildx imagetools create $tags "$img:kvm-build-amd64" "$img:kvm-build-arm64"
+          docker buildx imagetools inspect "$img:kvm"

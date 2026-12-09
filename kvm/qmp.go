@@ -131,6 +131,8 @@ func (q *qmp) call(cmd string, args any) (json.RawMessage, error) {
 
 func (q *qmp) close() { q.conn.Close() }
 
+const maxLine = 1 << 20
+
 // lineChannel: a virtio serial port seen from the host (one line per message).
 // The guest side may not be listening yet (or ever); every call has a time limit.
 type lineChannel struct {
@@ -153,10 +155,22 @@ func (l *lineChannel) readLine(wait time.Duration) (string, error) {
 	} else {
 		_ = l.conn.SetReadDeadline(time.Time{})
 	}
-	b, err := l.r.ReadString('\n')
-	if err != nil {
-		return "", err
+	// the guest writes these lines: never hold more than maxLine of one in memory
+	var buf []byte
+	for {
+		part, err := l.r.ReadSlice('\n')
+		buf = append(buf, part...)
+		if err == nil {
+			break
+		}
+		if err != bufio.ErrBufferFull {
+			return "", err
+		}
+		if len(buf) > maxLine {
+			return "", errors.New("line too long")
+		}
 	}
+	b := string(buf)
 	if n := len(b); n > 0 && b[n-1] == '\n' {
 		b = b[:n-1]
 	}
@@ -179,7 +193,7 @@ func (l *lineChannel) agentCall(cmd string, wait time.Duration) ([]string, error
 	// drop anything left from an earlier call that timed out
 	for {
 		_ = l.conn.SetReadDeadline(time.Now().Add(time.Millisecond))
-		if _, err := l.r.ReadString('\n'); err != nil {
+		if _, err := l.r.ReadSlice('\n'); err != nil && err != bufio.ErrBufferFull {
 			break
 		}
 	}

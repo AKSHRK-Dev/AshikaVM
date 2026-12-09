@@ -25,11 +25,10 @@ VNCHEX=$(printf 'vnc12345' | openssl enc -des-ecb -nopad -K e84ad660c4721ae0 -pr
 
 # the same measurements run in the proot mode (tests/speed-proot.sh)
 SPEED_EXEC='start=$(date +%s%N); i=0; while [ $i -lt 1000 ]; do /bin/true; i=$((i+1)); done; echo $(( ($(date +%s%N)-start)/1000000 ))'
-SPEED_TAR='start=$(date +%s%N); tar -cf - /usr 2>/dev/null | wc -c >/dev/null; echo $(( ($(date +%s%N)-start)/1000000 ))'
+SPEED_TAR='start=$(date +%s%N); find /usr -type f 2>/dev/null | wc -l >/dev/null; echo $(( ($(date +%s%N)-start)/1000000 ))'
 
 ssh_g() { ssh -i "${KEY:-$work/key}" -p "$P1" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o BatchMode=yes -o LogLevel=ERROR root@127.0.0.1 "$@"; }
 fail() { echo "FAIL: $*"; docker logs --tail 200 "$NAME" 2>&1 | tail -n 200; exit 1; }
-row=()
 note() { echo "== $*"; }
 
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || :; }
@@ -125,7 +124,7 @@ FILES_T=$(ssh_g 'rm -rf /root/f; mkdir /root/f; start=$(date +%s%N); i=0; while 
 DD=$(ssh_g 'dd if=/dev/zero of=/root/dd.bin bs=1M count=512 oflag=direct 2>&1 | tail -1; rm -f /root/dd.bin')
 EXEC_T=$(ssh_g "$SPEED_EXEC")
 TAR_T=$(ssh_g "$SPEED_TAR")
-note "shell loop ${CPU_T}ms, 3000 files ${FILES_T}ms, 1000 programs ${EXEC_T}ms, read /usr ${TAR_T}ms, dd: $DD"
+note "shell loop ${CPU_T}ms, 3000 files ${FILES_T}ms, 1000 programs ${EXEC_T}ms, walk /usr ${TAR_T}ms, dd: $DD"
 
 note "live backup"
 ssh_g 'echo before-backup > /root/marker; sync'

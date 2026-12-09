@@ -4,6 +4,7 @@
 #   ashikavm-agent firstboot  the first boot: apply, start the agents, the desktop if asked for
 #   ashikavm-agent            serve the host (through the virtio port org.ashikavm.agent)
 # The settings come from the cloud-init disc (label cidata), which AshikaVM writes again at every start.
+# shellcheck disable=SC2154  # PASSWORD_HASH, KEYS_B64, GUI, AUTOLOGIN come from that disc
 set -f
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PORT=/dev/virtio-ports/org.ashikavm.agent
@@ -21,6 +22,7 @@ seed_read() {
   dev=$(blkid -L cidata 2>/dev/null || blkid -L CIDATA 2>/dev/null)
   [ -n "$dev" ] || return 1
   mount -o ro "$dev" "$SEED" 2>/dev/null || mount -t iso9660 -o ro "$dev" "$SEED" 2>/dev/null || return 1
+  # shellcheck source=/dev/null
   [ -f "$SEED/ashikavm/settings" ] && . "$SEED/ashikavm/settings"
   # a newer AshikaVM brings newer copies of these two
   for f in ashikavm-agent:/usr/local/sbin/ashikavm-agent ashikavm:/usr/local/bin/ashikavm; do
@@ -105,6 +107,7 @@ ExecStart=-$(command -v agetty) --autologin root --keep-baud 115200,57600,38400,
 desktop() {
   [ "${GUI:-0}" = 1 ] || return 0
   [ -f "$STATE/desktop" ] && return 0
+  # shellcheck source=/dev/null
   . /etc/os-release 2>/dev/null
   case " ${ID:-} ${ID_LIKE:-} " in
     *" debian "* | *" ubuntu "*)
