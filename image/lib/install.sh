@@ -44,9 +44,12 @@ install_os() {
     rm -rf "$AVM_ROOTFS"
   fi
   mv "$_new" "$AVM_ROOTFS"
+  # switching from the KVM mode: its disk is replaced by this OS (backups are kept)
+  rm -rf "$AVM_DATA/vm"
   {
     echo "DISTRO=$_distro"
     echo "RELEASE=$_release"
+    echo "MODE=proot"
     echo "ARCH=$(avm_arch)"
     echo "INSTALLED=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "SOURCE=$_path"

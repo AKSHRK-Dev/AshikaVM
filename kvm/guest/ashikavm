@@ -1,0 +1,23 @@
+#!/bin/sh
+# ashikavm: talk to AshikaVM outside this virtual machine (status, backups, reinstall …).
+# Everything is done outside; this only passes the words along. Try: ashikavm help
+PORT=/dev/virtio-ports/org.ashikavm.cmd
+if [ "$(id -u)" != 0 ]; then
+  exec sudo "$0" "$@" 2>/dev/null || { echo "ashikavm: run as root (sudo ashikavm ...)" >&2; exit 1; }
+fi
+[ -c "$PORT" ] || { echo "ashikavm: $PORT not found (is this an AshikaVM virtual machine?)" >&2; exit 1; }
+exec 3<>"$PORT" || exit 1
+printf '%s\n' "${*:-help}" >&3
+rc=0
+while IFS= read -r line <&3; do
+  case $line in
+    .END) break ;;
+    .FAIL) rc=1; break ;;
+    .ASK\ *)
+      printf '%s ' "${line#.ASK }"
+      read -r answer </dev/tty 2>/dev/null || read -r answer
+      printf '%s\n' "$answer" >&3 ;;
+    *) printf '%s\n' "$line" ;;
+  esac
+done
+exit $rc

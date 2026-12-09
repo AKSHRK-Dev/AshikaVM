@@ -1,0 +1,11 @@
+[Unit]
+Description=AshikaVM agent (settings from the panel, SSH keys, clean shutdown)
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/sbin/ashikavm-agent serve
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: build image
-        run: docker build -t ashikavm:test .
+        run: docker build --target runtime -t ashikavm:test .
       - name: summary header
         run: |
           {
@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: build image
-        run: docker build -t ashikavm:test .
+        run: docker build --target runtime -t ashikavm:test .
       - name: end-to-end test (SSH on by itself)
         run: AUTO_SSH=1 bash tests/smoke.sh ashikavm:test ${{ matrix.distro }}
 
@@ -80,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: build image
-        run: docker build -t ashikavm:test .
+        run: docker build --target runtime -t ashikavm:test .
       - name: desktop test (GUI on from the panel)
         run: bash tests/gui.sh ashikavm:test ${{ matrix.distro }}
 
@@ -95,7 +95,7 @@ jobs:
           platforms: riscv64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: build riscv64 image (proot with AshikaVM's RISC-V patch)
-        run: docker buildx build --platform linux/riscv64 -t ashikavm:riscv64 --output type=docker,dest=ashikavm-riscv64.tar .
+        run: docker buildx build --platform linux/riscv64 --target runtime -t ashikavm:riscv64 --output type=docker,dest=ashikavm-riscv64.tar .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ashikavm-riscv64
@@ -144,7 +144,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: build and push ${{ matrix.arch }}
         run: |
-          docker build -t "ghcr.io/akshrk-dev/ashikavm:build-${{ matrix.arch }}" .
+          docker build --target runtime -t "ghcr.io/akshrk-dev/ashikavm:build-${{ matrix.arch }}" .
           docker push "ghcr.io/akshrk-dev/ashikavm:build-${{ matrix.arch }}"
 
   publish-riscv64:

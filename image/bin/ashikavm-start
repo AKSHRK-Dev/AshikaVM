@@ -211,6 +211,40 @@ check_riscv() {
   warn "RISC-V 版は試験版です。" "The RISC-V version is experimental."
 }
 
+# KVM mode (the image tag "kvm"): the OS runs as a real virtual machine when this server can use
+# /dev/kvm and the OS has an official cloud image (ashikavm-kvm supports …). AVM_MODE=proot turns it off.
+# An installed OS keeps the mode it was installed with; a reinstall decides again.
+KVM=$AVM_ROOT/bin/ashikavm-kvm
+kvm_wanted() {
+  [ -x "$KVM" ] || return 1
+  [ "${AVM_MODE:-auto}" = proot ] && return 1
+  _want=${OS_DISTRO:-ubuntu}
+  _req=
+  [ -f "$REQUEST" ] && read -r _req _rd _rr <"$REQUEST" 2>/dev/null
+  if [ -f "$AVM_STATE/os" ]; then
+    if [ "$_req" = reinstall ]; then
+      _want=${_rd:-$_want}
+    elif [ "$(conf_get "$AVM_STATE/os" MODE)" = kvm ]; then
+      # never fall back to proot here: that would treat the virtual machine's disk as no OS at all
+      "$KVM" available >/dev/null 2>&1 || die "この OS は KVM の仮想マシンとして入っていますが、このサーバーでは KVM（/dev/kvm）を使えません。" \
+        "This OS was installed as a KVM virtual machine, but KVM (/dev/kvm) is not available on this server."
+      return 0
+    else
+      return 1
+    fi
+  fi
+  "$KVM" available >/dev/null 2>&1 || {
+    [ "${AVM_MODE:-auto}" = kvm ] && die "KVM（/dev/kvm）を使えません。" "KVM (/dev/kvm) is not available."
+    return 1
+  }
+  "$KVM" supports "$_want" && return 0
+  [ "${AVM_MODE:-auto}" = kvm ] && die "$_want は KVM では使えません。" "$_want is not available with KVM."
+  return 1
+}
+if kvm_wanted; then
+  exec "$KVM"
+fi
+
 banner
 [ -x "$PROOT" ] || die "proot が見つかりません: $PROOT" "proot not found: $PROOT"
 check_riscv

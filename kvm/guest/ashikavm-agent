@@ -1,0 +1,171 @@
+#!/bin/sh
+# AshikaVM agent, inside the KVM virtual machine.
+#   ashikavm-agent apply      apply the panel's settings (root password, SSH keys, console login)
+#   ashikavm-agent firstboot  the first boot: apply, start the agents, the desktop if asked for
+#   ashikavm-agent            serve the host (through the virtio port org.ashikavm.agent)
+# The settings come from the cloud-init disc (label cidata), which AshikaVM writes again at every start.
+set -f
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PORT=/dev/virtio-ports/org.ashikavm.agent
+STATE=/var/lib/ashikavm
+SEED=/run/ashikavm/seed
+
+mkdir -p "$STATE" /run/ashikavm
+chmod 700 "$STATE"
+
+has() { command -v "$1" >/dev/null 2>&1; }
+systemd() { [ -d /run/systemd/system ]; }
+
+seed_read() {
+  mkdir -p "$SEED"
+  dev=$(blkid -L cidata 2>/dev/null || blkid -L CIDATA 2>/dev/null)
+  [ -n "$dev" ] || return 1
+  mount -o ro "$dev" "$SEED" 2>/dev/null || mount -t iso9660 -o ro "$dev" "$SEED" 2>/dev/null || return 1
+  [ -f "$SEED/ashikavm/settings" ] && . "$SEED/ashikavm/settings"
+  # a newer AshikaVM brings newer copies of these two
+  for f in ashikavm-agent:/usr/local/sbin/ashikavm-agent ashikavm:/usr/local/bin/ashikavm; do
+    src=$SEED/ashikavm/${f%%:*} dst=${f#*:}
+    if [ -f "$src" ] && ! cmp -s "$src" "$dst" 2>/dev/null; then
+      cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv "$dst.new" "$dst"
+    fi
+  done
+  umount "$SEED" 2>/dev/null
+  return 0
+}
+
+sum() { printf '%s' "$1" | sha256sum | cut -c1-64; }
+
+ssh_reload() {
+  if systemd; then
+    systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || :
+  elif has rc-service; then
+    rc-service sshd reload 2>/dev/null || :
+  fi
+}
+
+apply() {
+  seed_read || return 0
+  changed=0
+  # root password: only when the panel's value changed (a password changed inside stays)
+  if [ -n "${PASSWORD_HASH:-}" ]; then
+    s=$(sum "$PASSWORD_HASH")
+    if [ "$(cat "$STATE/password" 2>/dev/null)" != "$s" ]; then
+      printf 'root:%s\n' "$PASSWORD_HASH" | chpasswd -e && echo "$s" >"$STATE/password"
+      has passwd && passwd -u root >/dev/null 2>&1
+    fi
+  fi
+  # SSH: root may log in (with the password only when the panel set one). Sorted first, so it wins.
+  if [ -d /etc/ssh/sshd_config.d ]; then
+    conf=/etc/ssh/sshd_config.d/01-ashikavm.conf
+    if [ -n "${PASSWORD_HASH:-}" ]; then
+      want='PermitRootLogin yes
+PasswordAuthentication yes'
+    else
+      want='PermitRootLogin prohibit-password'
+    fi
+    if [ "$(cat "$conf" 2>/dev/null)" != "$want" ]; then
+      printf '%s\n' "$want" >"$conf"
+      changed=1
+    fi
+  fi
+  # root's SSH keys from the panel: add the ones that are missing, when the panel's list changed
+  if [ -n "${KEYS_B64:-}" ]; then
+    s=$(sum "$KEYS_B64")
+    if [ "$(cat "$STATE/keys" 2>/dev/null)" != "$s" ]; then
+      mkdir -p /root/.ssh && chmod 700 /root/.ssh
+      touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+      printf '%s' "$KEYS_B64" | base64 -d | while IFS= read -r k; do
+        [ -n "$k" ] && ! grep -qxF "$k" /root/.ssh/authorized_keys && printf '%s\n' "$k" >>/root/.ssh/authorized_keys
+      done
+      echo "$s" >"$STATE/keys"
+    fi
+  fi
+  # the panel console logs in as root by itself (it is already the server's console)
+  if systemd && has agetty; then
+    tty=ttyS0
+    [ -e /dev/ttyAMA0 ] && [ ! -e /dev/ttyS0 ] && tty=ttyAMA0
+    drop=/etc/systemd/system/serial-getty@$tty.service.d/ashikavm.conf
+    if [ "${AUTOLOGIN:-1}" = 1 ]; then
+      want="[Service]
+ExecStart=
+ExecStart=-$(command -v agetty) --autologin root --keep-baud 115200,57600,38400,9600 - \$TERM"
+      if [ "$(cat "$drop" 2>/dev/null)" != "$want" ]; then
+        mkdir -p "${drop%/*}" && printf '%s\n' "$want" >"$drop"
+        systemctl daemon-reload
+        systemctl restart "serial-getty@$tty.service" 2>/dev/null
+      fi
+    elif [ -f "$drop" ]; then
+      rm -f "$drop" && systemctl daemon-reload
+    fi
+  fi
+  [ "$changed" = 1 ] && ssh_reload
+  return 0
+}
+
+desktop() {
+  [ "${GUI:-0}" = 1 ] || return 0
+  [ -f "$STATE/desktop" ] && return 0
+  . /etc/os-release 2>/dev/null
+  case " ${ID:-} ${ID_LIKE:-} " in
+    *" debian "* | *" ubuntu "*)
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -q && apt-get install -y -q xfce4 xfce4-terminal lightdm lightdm-gtk-greeter dbus-x11 ;;
+    *" fedora "*)
+      dnf -y -q install @xfce-desktop-environment lightdm ;;
+    *) echo "AshikaVM: no desktop package list for ${ID:-this OS}" ; return 0 ;;
+  esac || return 1
+  systemctl set-default graphical.target && systemctl start display-manager 2>/dev/null
+  : >"$STATE/desktop"
+}
+
+firstboot() {
+  apply
+  if systemd; then
+    systemctl daemon-reload
+    systemctl enable --now ashikavm-agent.service 2>/dev/null
+    systemctl start qemu-guest-agent.service 2>/dev/null
+  elif has rc-update; then
+    rc-update add ashikavm-agent default 2>/dev/null
+    rc-service ashikavm-agent start 2>/dev/null
+    rc-update add qemu-guest-agent default 2>/dev/null
+    rc-service qemu-guest-agent start 2>/dev/null
+  fi
+  (desktop >/var/log/ashikavm-desktop.log 2>&1 &)
+  return 0
+}
+
+serve() {
+  apply
+  while :; do
+    if [ ! -c "$PORT" ]; then sleep 5; continue; fi
+    exec 3<>"$PORT" || { sleep 5; continue; }
+    while IFS= read -r line <&3; do
+      set -- $line
+      case ${1:-} in
+        ping) echo pong >&3 ;;
+        keys-get) { [ -f /root/.ssh/authorized_keys ] && base64 </root/.ssh/authorized_keys | tr -d '\n'; echo; } >&3 ;;
+        keys-set)
+          mkdir -p /root/.ssh && chmod 700 /root/.ssh
+          if printf '%s' "${2:-}" | base64 -d >/root/.ssh/authorized_keys.new 2>/dev/null; then
+            chmod 600 /root/.ssh/authorized_keys.new && mv /root/.ssh/authorized_keys.new /root/.ssh/authorized_keys && echo ok >&3
+          else
+            rm -f /root/.ssh/authorized_keys.new; echo error >&3
+          fi ;;
+        sync) sync; echo ok >&3 ;;
+        apply) apply; echo ok >&3 ;;
+        shutdown) echo ok >&3; echo .END >&3; poweroff; continue ;;
+        *) echo "error unknown command" >&3 ;;
+      esac
+      echo .END >&3
+    done
+    exec 3<&-
+    sleep 1
+  done
+}
+
+case ${1:-serve} in
+  apply) apply ;;
+  firstboot) firstboot ;;
+  serve) serve ;;
+  *) echo "usage: ashikavm-agent [apply|firstboot|serve]" >&2; exit 2 ;;
+esac

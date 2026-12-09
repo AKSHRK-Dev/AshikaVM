@@ -1,0 +1,6 @@
+#!/sbin/openrc-run
+description="AshikaVM agent"
+command=/usr/local/sbin/ashikavm-agent
+command_args=serve
+supervisor=supervise-daemon
+respawn_delay=3
