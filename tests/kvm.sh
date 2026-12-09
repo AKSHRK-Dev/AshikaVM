@@ -161,7 +161,7 @@ printf 'yes\n' | ssh_g ashikavm restore b1 || :
 sleep 5
 wait_ssh 300
 [ "$(ssh_g cat /root/marker)" = before-backup ] || fail "restore did not bring the backup back"
-ls "$data/backups" | grep -c before-restore >/dev/null || fail "the disk before restore was not kept"
+compgen -G "$data/backups/before-restore-*" >/dev/null || fail "the disk before restore was not kept"
 
 docker kill -s INT "$NAME" >/dev/null
 for _ in $(seq 40); do [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = true ] || break; sleep 1; done
