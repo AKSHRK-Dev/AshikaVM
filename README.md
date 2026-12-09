@@ -1,75 +1,74 @@
 # AshikaVM
 
-Pterodactyl・Pelican・ASHIKA のサーバーの中で、Ubuntu・Debian・Alpine・Arch・Fedora・Rocky など 20 種類以上の Linux を、root として使えるようにする Egg です。
+An egg for Pterodactyl, Pelican and ASHIKA that gives each server a full Linux system with root access: Ubuntu, Debian, Alpine, Arch, Fedora, Rocky and 20+ more distributions.
 
-- **特別な権限は要りません。** root ではないコンテナ・権限をすべて外したコンテナ・読み取り専用のイメージ（ASHIKA のパネルの条件）でも動きます。
-- **軽さを最優先にしています。** 動き続けるのは、小さな起動スクリプト（BusyBox の sh）と proot だけです。待っている間は CPU をほとんど使いません。
-- **OS は公式のイメージから入れます。** [images.linuxcontainers.org](https://images.linuxcontainers.org)（LXC・Incus の公式）から、チェックサムを確かめてから展開します。新しいバージョンも自動で選べるようになります。
-- **amd64 と arm64** に対応しています。**riscv64 は試験版**です（Linux 6.16 以上が必要）。
+- **Real virtual machines when the node allows it.** With the `kvm` image and `/dev/kvm` passed to the container, the OS runs as a QEMU + KVM virtual machine started from the distribution's official cloud image. Windows can be installed from your own ISO.
+- **No privileges needed otherwise.** Without KVM, AshikaVM runs the OS under proot as a fake root. It works in locked-down containers: a non-root user, every capability dropped and a read-only image.
+- **Light.** In proot mode only a small start script (BusyBox sh) and proot keep running, and the CPU stays at 0% while idle. In KVM mode only QEMU and a small controller written in Go keep running.
+- **Official images, verified.** Root file systems come from [images.linuxcontainers.org](https://images.linuxcontainers.org) and cloud images from each distribution's own servers. Every download is checked against the published checksum before it is used.
+- **amd64 and arm64.** riscv64 is experimental (proot mode, Linux 6.16 or newer).
 
-- **KVM モード（イメージ `ghcr.io/akshrk-dev/ashikavm:kvm`）。** サーバーで `/dev/kvm` が使えれば、OS を本物の仮想マシン（QEMU + KVM）として動かします。各 OS の公式クラウドイメージから入れ、Windows（ISO はご自身で）も動きます。
+## Getting started
 
-> English summary below.
-
-## 使い方
-
-1. `egg-ashikavm.json` をパネルに取り込みます（Pterodactyl: Nests → Import Egg）。
-2. サーバーを作り、「OS」と「OS version」を決めます（既定は Ubuntu の最新 LTS）。「OS」を空にすると、初回の起動でコンソールに一覧が出て、番号で選べます。
-3. 起動すると OS がダウンロードされ、コンソールがそのままシェルになります。
+1. Import `egg-ashikavm.json` into your panel (Pterodactyl: Admin → Nests → Import Egg).
+2. Create a server and choose the OS and OS version. The default is the latest Ubuntu LTS. Leave the OS empty to pick one from a numbered list in the console on the first start.
+3. Start the server. The OS is downloaded and the console becomes its shell.
 
 ```sh
-apt update && apt install -y nginx     # root としてそのまま入れられる
-systemctl enable --now nginx           # サービス（サーバーの起動のたびに自動で動く）
-ashikavm help                          # AshikaVM のコマンド
+apt update && apt install -y nginx     # install packages as root
+systemctl enable --now nginx           # services start again on every boot
+ashikavm help                          # AshikaVM's own commands
 ```
 
-## AshikaVM のコマンド
+## Images
 
-| コマンド | 内容 |
+| Image | What it does |
 |---|---|
-| `ashikavm status` | OS・メモリ・CPU・ディスクと、動いているサービス |
-| `ashikavm ports` | 待ち受けているポートとプログラム、外から届くポート |
-| `ashikavm os list [名前]` | 入れられる OS とバージョン |
-| `ashikavm reinstall 名前 [版]` | 全部消して別の OS を入れる（名前の入力で確認） |
-| `ashikavm backup [名前]` / `backups` / `restore ファイル` / `backup-delete ファイル` | まるごとのバックアップ（作る・戻すときは一度再起動） |
-| `ashikavm ssh on [ポート]` / `off` | SSH（dropbear）。オンの間だけ動く |
-| `ashikavm gui install` / `start ポート` / `stop` | Xfce のデスクトップを VNC で（任意。使う間はメモリを多く使う） |
-| `ashikavm reboot` / `poweroff` | 再起動・停止 |
+| `ghcr.io/akshrk-dev/ashikavm:latest` | proot mode only. About 8 MB. Works on any node. |
+| `ghcr.io/akshrk-dev/ashikavm:kvm` | KVM mode when `/dev/kvm` is available, proot mode otherwise. |
 
-サービスは `systemctl start|stop|restart|status|enable|disable NAME`、ログは `journalctl -u NAME`。起動のたびに動かしたいものは `/etc/ashikavm/boot.sh` に書けます。
+## KVM mode
 
-## KVM モード
+Choose the `kvm` image and pass `/dev/kvm` to the container. Pterodactyl's Wings does not pass devices by itself, so this needs a change on the Wings side. The OS then runs as a virtual machine:
 
-イメージに `ghcr.io/akshrk-dev/ashikavm:kvm` を選び、コンテナに `/dev/kvm` を渡すと（Pterodactyl では Wings 側の対応が必要）、次の OS は仮想マシンとして動きます。それ以外の OS と、すでに proot で入っている OS は proot のままです（入れ直すと切り替わります）。
-
-| OS | 入れ方 |
+| OS | Installed from |
 |---|---|
-| Ubuntu・Debian・Fedora・Rocky Linux・AlmaLinux・CentOS Stream・Arch Linux・Alpine Linux・openSUSE | 公式のクラウドイメージ（チェックサムを確かめてから） |
-| Windows 10・11・Server | `iso` フォルダに置いた ISO（または変数 `AVM_ISO_URL`）から。UEFI・TPM 2.0 付き。ライセンスはご自身で |
+| Ubuntu, Debian, Fedora, Rocky Linux, AlmaLinux, CentOS Stream, Arch Linux, Alpine Linux, openSUSE | The distribution's official cloud image |
+| Windows 10, 11, Server | An ISO you put in the `iso` folder, or the URL in `AVM_ISO_URL`. UEFI and TPM 2.0 are provided. Bring your own license. |
 
-- 1つ目のポートは SSH（Windows はリモートデスクトップ）、2つ目は画面（VNC）、3つ目からは中の同じ番号へ（TCP・UDP）。
-- root のパスワード・SSH 鍵・ホスト名はパネルの変数から。コンソールは root で自動ログイン（`AVM_CONSOLE_AUTOLOGIN=0` で無効）。
-- ディスクは `AVM_DISK_SIZE`（既定はサーバーの容量の 85%）。プランを大きくすると、次の起動で広がります。
-- 中の `ashikavm` コマンド: `status`・`ports`・`backup [名前]`（止めずに）・`backups`・`restore 名前`・`backup-delete 名前`・`reinstall [OS [版]]`。
-- 動き続けるのは QEMU と小さな管理プログラム（Go）だけです。
+- The first port is SSH (Remote Desktop for Windows), the second is the screen over VNC, and every further port is forwarded to the same port inside, TCP and UDP.
+- The root password, SSH keys and host name come from the panel's variables. The panel console logs in as root by itself; set `AVM_CONSOLE_AUTOLOGIN=0` to ask for the password instead.
+- The disk size is `AVM_DISK_SIZE` (default: 85% of the server's disk). When the plan grows, the disk grows on the next start.
+- Other distributions, and every OS already installed in proot mode, keep running in proot mode. A reinstall picks the mode again. Set `AVM_MODE=proot` or `AVM_MODE=kvm` to force one.
 
-## 仕組み
+## Commands inside
+
+| Command | What it does |
+|---|---|
+| `ashikavm status` | OS, memory, CPUs, disk and ports |
+| `ashikavm ports` | Which port goes where |
+| `ashikavm backup [name]` | Back up the whole system without stopping it |
+| `ashikavm backups` / `restore NAME` / `backup-delete NAME` | List, restore and delete backups |
+| `ashikavm reinstall [OS [release]]` | Erase everything and install an OS (asks to confirm) |
+| `ashikavm os list` | The operating systems you can install |
+
+In proot mode there is also `ashikavm ssh on [port]` / `off` (SSH with dropbear, running only while on), `ashikavm gui install` (an Xfce desktop over VNC) and `ashikavm reboot` / `poweroff`. Services are managed with `systemctl start|stop|restart|status|enable|disable NAME` and their logs read with `journalctl -u NAME`. Commands in `/etc/ashikavm/boot.sh` run on every start.
+
+## How it works
 
 ```
-コンテナ（root ではない・権限なし）
-└─ ashikavm-start（BusyBox sh）… OS を入れる・バックアップなど・停止の処理
-   └─ proot（-0: root のふり、seccomp で必要な呼び出しだけ横取り）
-      └─ init … 有効にしたサービスと boot.sh を起動
-         └─ bash（コンソール）
+container (not root, no capabilities)
+└─ ashikavm-start (BusyBox sh)
+   ├─ KVM mode:   ashikavm-kvm (Go) → QEMU + KVM → the distribution's own init
+   └─ proot mode: proot (-0: fake root, seccomp traps only the calls it must change)
+                  └─ init → enabled services, boot.sh, the console shell
 ```
 
-詳しい仕様と、できないことは [docs/SPEC.md](docs/SPEC.md) にあります。
+Every change is tested in GitHub Actions: 21 distributions in proot mode on amd64 and arm64, and 12 distribution releases plus a Windows machine in KVM mode, all under the same restrictions a locked-down panel uses. The full specification is in [docs/SPEC.md](docs/SPEC.md) (Japanese).
 
-## English
+## Language
 
-AshikaVM is a Pterodactyl / Pelican egg that runs a full Linux userland (Ubuntu, Debian, Alpine, Arch, Fedora, Rocky, AlmaLinux, openSUSE, Void, Kali, Devuan and more — whatever images.linuxcontainers.org builds) as a fake root under proot. It needs no privileges and works in locked-down containers (non-root user, all capabilities dropped, read-only image). Only two small processes run besides your own programs. Includes a lightweight `systemctl`/`journalctl` stand-in, whole-system backups, OS switching, on-demand SSH (dropbear) and an optional Xfce/VNC desktop. Set `AVM_LANG=en` for English messages. MIT licensed.
-
-KVM mode (image tag `kvm`): when the container is given `/dev/kvm`, Ubuntu, Debian, Fedora, Rocky, AlmaLinux, CentOS Stream, Arch, Alpine and openSUSE run as real virtual machines (QEMU + KVM) from their official cloud images, and Windows from your own ISO (UEFI, TPM 2.0). SSH on the first port (RDP for Windows), VNC on the second, the rest forwarded; live backups, restore and reinstall from the `ashikavm` command inside.
+Messages are in Japanese by default. Set `AVM_LANG=en` for English.
 
 ## License
 
