@@ -7,7 +7,8 @@ NAME=avm-kvm-windows
 work=$(mktemp -d)
 mkdir -p "$work/data/iso"
 mkdir -p "$work/cd" && echo dummy >"$work/cd/README.TXT"
-genisoimage -quiet -o "$work/data/iso/installer.iso" "$work/cd" 2>/dev/null || xorriso -as mkisofs -quiet -o "$work/data/iso/installer.iso" "$work/cd"
+# a small disc made with the image's own xorriso
+docker run --rm --user "$(id -u):$(id -g)" -v "$work:/w" --entrypoint xorriso "$IMG" -as mkisofs -quiet -o /w/data/iso/installer.iso /w/cd
 trap 'docker logs --tail 80 $NAME 2>&1 || :; docker rm -f $NAME >/dev/null 2>&1 || :' EXIT
 docker run -d --name "$NAME" -t -i \
   --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /dev/kvm)" --device /dev/kvm \

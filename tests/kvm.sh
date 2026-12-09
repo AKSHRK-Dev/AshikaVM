@@ -107,7 +107,10 @@ grep -q "KVM" "$work/status.txt" || fail "ashikavm status"
 note "panel SSH keys through the agent"
 : >"$data/.ashikavm/authorized_keys.get"
 for _ in $(seq 30); do [ -f "$data/.ashikavm/authorized_keys.get" ] || break; sleep 1; done
-grep -qF "$(cut -d' ' -f2 "$work/key.pub")" "$data/.ashikavm/authorized_keys" || fail "panel copy of authorized_keys"
+if ! grep -qF "$(cut -d' ' -f2 "$work/key.pub")" "$data/.ashikavm/authorized_keys" 2>/dev/null; then
+  ssh_g 'systemctl status ashikavm-agent --no-pager -l; journalctl -u ashikavm-agent --no-pager | tail -n 30; ls -l /dev/virtio-ports; cat /var/log/ashikavm-firstboot.log; ls -l /etc/systemd/system/ashikavm-agent.service; ps ax | grep -i ashikavm' || :
+  fail "panel copy of authorized_keys"
+fi
 cat "$work/key.pub" "$work/key2.pub" >"$data/.ashikavm/authorized_keys.set"
 for _ in $(seq 30); do [ -f "$data/.ashikavm/authorized_keys.set" ] || break; sleep 1; done
 KEY=$work/key2 ssh_g true || fail "key set from the panel does not work"

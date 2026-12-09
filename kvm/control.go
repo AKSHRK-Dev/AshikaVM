@@ -397,9 +397,11 @@ func (v *vm) liveBackup(r reply, name string) bool {
 }
 
 // freeze: the QEMU guest agent's fsfreeze when it answers, else a sync through the AshikaVM agent.
+// A frozen guest must always be thawed again: thaw() keeps the same connection (qemu-ga thaws when
+// the one that froze asks), and tries a new one if that fails.
 func (v *vm) freeze() bool {
-	if ch, err := dialChannel(v.sock("qga"), v.alive); err == nil {
-		defer ch.conn.Close()
+	ch, err := dialChannel(v.sock("qga"), v.alive)
+	if err == nil {
 		id := time.Now().UnixNano() % 1000000
 		_ = ch.writeLine(fmt.Sprintf(`{"execute":"guest-sync","arguments":{"id":%d}}`, id))
 		if l, err := ch.readLine(2 * time.Second); err == nil && strings.Contains(l, fmt.Sprint(id)) {
@@ -408,7 +410,11 @@ func (v *vm) freeze() bool {
 				v.qgaFrozen = ch
 				return true
 			}
+			// it may have frozen some file systems before failing
+			_ = ch.writeLine(`{"execute":"guest-fsfreeze-thaw"}`)
+			_, _ = ch.readLine(10 * time.Second)
 		}
+		ch.conn.Close()
 	}
 	v.mu.Lock()
 	ready := v.agentReady
@@ -420,12 +426,30 @@ func (v *vm) freeze() bool {
 }
 
 func (v *vm) thaw() {
-	if v.qgaFrozen == nil {
+	ch := v.qgaFrozen
+	if ch == nil {
 		return
 	}
-	_ = v.qgaFrozen.writeLine(`{"execute":"guest-fsfreeze-thaw"}`)
-	_, _ = v.qgaFrozen.readLine(10 * time.Second)
 	v.qgaFrozen = nil
+	defer ch.conn.Close()
+	for i := 0; i < 5; i++ {
+		if ch == nil {
+			c, err := dialChannel(v.sock("qga"), v.alive)
+			if err != nil {
+				time.Sleep(time.Second)
+				continue
+			}
+			ch = c
+			defer c.conn.Close()
+		}
+		if ch.writeLine(`{"execute":"guest-fsfreeze-thaw"}`) == nil {
+			if l, err := ch.readLine(10 * time.Second); err == nil && strings.Contains(l, `"return"`) {
+				return
+			}
+		}
+		ch = nil
+	}
+	warn("仮想マシンのファイルの一時停止を解除できませんでした。", "Could not thaw the guest's file systems.")
 }
 
 // waitJob: until the block job ends, telling how far it is every few seconds.

@@ -278,7 +278,9 @@ func alpineImage(rel, arch string) (osImage, error) {
 		firmware = "uefi"
 	}
 	dir := fmt.Sprintf("%sv%s/releases/cloud/", base, rel)
-	re := regexp.MustCompile(fmt.Sprintf(`^nocloud_alpine-%s\.\d+-%s-%s-cloudinit-r\d+\.qcow2$`, regexp.QuoteMeta(rel), cpuName(arch), firmware))
+	// names differ between releases: alpine-3.25.0-x86_64-cloudinit-r0.qcow2 (one image for both),
+	// alpine-3.22.6-x86_64-bios-cloudinit-r0.qcow2, nocloud_alpine-3.20.3-x86_64-bios-cloudinit-r0.qcow2
+	re := regexp.MustCompile(fmt.Sprintf(`^(nocloud_)?alpine-%s\.\d+-%s-(%s-)?cloudinit-r\d+\.qcow2$`, regexp.QuoteMeta(rel), cpuName(arch), firmware))
 	imgs, err := listDir(dir, re)
 	if err != nil {
 		return osImage{}, err
@@ -320,8 +322,10 @@ func expectedSum(text, file string) (string, error) {
 			continue
 		}
 		all = append(all, h)
-		if strings.Contains(l, file) {
-			return strings.ToLower(h), nil
+		for _, f := range strings.Fields(l) {
+			if strings.Trim(f, "*()") == file {
+				return strings.ToLower(h), nil
+			}
 		}
 	}
 	if len(all) == 1 {

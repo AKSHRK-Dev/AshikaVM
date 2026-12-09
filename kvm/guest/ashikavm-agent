@@ -119,12 +119,17 @@ desktop() {
 }
 
 firstboot() {
+  exec >>/var/log/ashikavm-firstboot.log 2>&1
+  echo "--- $(date)"
   apply
   if systemd; then
     systemctl daemon-reload
-    systemctl enable --now ashikavm-agent.service 2>/dev/null
-    systemctl start qemu-guest-agent.service 2>/dev/null
+    # --no-block: this runs inside cloud-init's last stage; do not wait on the boot's ordering
+    systemctl enable ashikavm-agent.service
+    systemctl start --no-block ashikavm-agent.service
+    systemctl start --no-block qemu-guest-agent.service
   elif has rc-update; then
+    cp /usr/local/share/ashikavm/ashikavm-agent.openrc /etc/init.d/ashikavm-agent && chmod 755 /etc/init.d/ashikavm-agent
     rc-update add ashikavm-agent default 2>/dev/null
     rc-service ashikavm-agent start 2>/dev/null
     rc-update add qemu-guest-agent default 2>/dev/null

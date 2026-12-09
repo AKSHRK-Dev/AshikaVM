@@ -80,7 +80,7 @@ func makeSeed(c *config, st osState) (string, error) {
 			{"path": "/usr/local/sbin/ashikavm-agent", "permissions": "0755", "content": agentScript},
 			{"path": "/usr/local/bin/ashikavm", "permissions": "0755", "content": cliScript},
 			{"path": "/etc/systemd/system/ashikavm-agent.service", "permissions": "0644", "content": agentUnit},
-			{"path": "/etc/init.d/ashikavm-agent", "permissions": "0755", "content": agentOpenRC},
+			{"path": "/usr/local/share/ashikavm/ashikavm-agent.openrc", "permissions": "0755", "content": agentOpenRC},
 			{"path": "/etc/ssh/sshd_config.d/01-ashikavm.conf", "permissions": "0644", "content": sshdConf},
 		},
 		"runcmd": []any{[]string{"/usr/local/sbin/ashikavm-agent", "firstboot"}},
