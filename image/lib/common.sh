@@ -3,7 +3,7 @@
 # AshikaVM: shared settings and helpers for the host side (runs in the container, outside the guest Linux).
 # Everything here is POSIX sh so it runs on BusyBox ash with no extra runtime (keeps memory use near zero).
 
-AVM_VERSION=0.1.0
+AVM_VERSION=2.0.0
 
 # Where AshikaVM itself lives (read-only image) and where the server's data lives (writable volume).
 AVM_ROOT=${ASHIKAVM_ROOT:-/opt/ashikavm}
