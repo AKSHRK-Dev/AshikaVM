@@ -5,7 +5,11 @@
 ARG ALPINE_VERSION=3.23
 
 # ---- proot, from https://github.com/proot-me/proot (verified tag) ----
-FROM alpine:${ALPINE_VERSION} AS proot
+# proot is built on Alpine 3.21: built on 3.23 (newer compiler and kernel headers), proot v5.5.0 breaks
+# the Xfce desktop of Ubuntu 26.04 (its panel keeps restarting; tests/gui.sh, 2026-12-09). Only the
+# proot binary leaves this stage; the libraries it runs with come from the runtime stage below.
+ARG PROOT_BUILD_ALPINE=3.21
+FROM alpine:${PROOT_BUILD_ALPINE} AS proot
 ARG PROOT_VERSION=v5.5.0
 RUN apk add --no-cache build-base linux-headers bsd-compat-headers talloc-dev pkgconf git
 RUN git clone --depth 1 --branch "${PROOT_VERSION}" https://github.com/proot-me/proot.git /src
