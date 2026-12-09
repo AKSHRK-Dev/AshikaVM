@@ -49,8 +49,8 @@ jobs:
       - name: summary header
         run: |
           {
-            echo "| distro | release | OS | install | boot to SSH | 2nd start | guest | idle memory / CPU | shell loop | 3000 files | dd 512MB direct | stop | result |"
-            echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+            echo "| distro | release | OS | install | boot to SSH | 2nd start | guest | idle memory / CPU | shell loop | 3000 files | 1000 programs | read /usr | dd 512MB direct | stop | result |"
+            echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: end-to-end test
         run: bash tests/kvm.sh ashikavm:kvm ${{ matrix.distro }} ${{ matrix.release }}

@@ -17,10 +17,14 @@ for _ in $(seq 600); do grep -q "AshikaVM is ready" "$work/out" && break; sleep 
 sleep 3
 printf '%s\n' 'start=$(date +%s%N); i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; echo CPU_T=$(( ($(date +%s%N)-start)/1000000 ))' >&9
 printf '%s\n' 'rm -rf /root/f; mkdir /root/f; start=$(date +%s%N); i=0; while [ $i -lt 3000 ]; do echo $i > /root/f/$i; i=$((i+1)); done; sync; echo FILES_T=$(( ($(date +%s%N)-start)/1000000 ))' >&9
-for _ in $(seq 300); do grep -q "FILES_T=[0-9]" "$work/out" && break; sleep 1; done
+printf '%s\n' 'start=$(date +%s%N); i=0; while [ $i -lt 1000 ]; do /bin/true; i=$((i+1)); done; echo EXEC_T=$(( ($(date +%s%N)-start)/1000000 ))' >&9
+printf '%s\n' 'start=$(date +%s%N); tar -cf - /usr 2>/dev/null | wc -c >/dev/null; echo TAR_T=$(( ($(date +%s%N)-start)/1000000 ))' >&9
+for _ in $(seq 600); do grep -q "TAR_T=[0-9]" "$work/out" && break; sleep 1; done
 CPU_T=$(sed -n 's/^CPU_T=\([0-9]*\).*/\1/p' "$work/out" | tail -1)
 FILES_T=$(sed -n 's/^FILES_T=\([0-9]*\).*/\1/p' "$work/out" | tail -1)
+EXEC_T=$(sed -n 's/^EXEC_T=\([0-9]*\).*/\1/p' "$work/out" | tail -1)
+TAR_T=$(sed -n 's/^TAR_T=\([0-9]*\).*/\1/p' "$work/out" | tail -1)
 docker rm -f "$NAME" >/dev/null 2>&1
-echo "proot: shell loop ${CPU_T:-?}ms, 3000 files ${FILES_T:-?}ms"
-echo "### proot ($DISTRO $RELEASE, same limits): shell loop ${CPU_T:-?}ms, 3000 files ${FILES_T:-?}ms" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo "proot: shell loop ${CPU_T:-?}ms, 3000 files ${FILES_T:-?}ms, 1000 programs ${EXEC_T:-?}ms, read /usr ${TAR_T:-?}ms"
+echo "### proot ($DISTRO $RELEASE, same limits): shell loop ${CPU_T:-?}ms, 3000 files ${FILES_T:-?}ms, 1000 programs ${EXEC_T:-?}ms, read /usr ${TAR_T:-?}ms" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 [ -n "$CPU_T" ] && [ -n "$FILES_T" ]

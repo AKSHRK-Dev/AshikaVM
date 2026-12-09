@@ -20,14 +20,14 @@ docker run -d --name "$NAME" -t -i \
   -e SERVER_PORT=7001 -e SERVER_PORTS=7001,7002 \
   -p 7001:7001 -p 7002:7002 \
   --entrypoint "" "$IMG" /bin/sh -c /opt/ashikavm/bin/ashikavm-start >/dev/null
-for _ in $(seq 120); do docker logs "$NAME" 2>&1 | grep -q "AshikaVM is ready" && break; sleep 1; done
-docker logs "$NAME" 2>&1 | grep -q "AshikaVM is ready" || { echo "FAIL: not ready"; exit 1; }
+for _ in $(seq 120); do docker logs "$NAME" 2>&1 | grep -c "AshikaVM is ready" >/dev/null && break; sleep 1; done
+docker logs "$NAME" 2>&1 | grep -c "AshikaVM is ready" >/dev/null || { echo "FAIL: not ready"; exit 1; }
 sleep 10
 [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = true ] || { echo "FAIL: QEMU ended"; exit 1; }
 banner=$(timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/7002; head -c 12 <&3' || true)
 [[ $banner == RFB* ]] || { echo "FAIL: VNC ($banner)"; exit 1; }
 docker exec "$NAME" sh -c 'ls -la /home/container/vm /home/container/vm/tpm'
-docker logs "$NAME" 2>&1 | grep -qi "TPM" && { echo "FAIL: TPM warning"; exit 1; }
+docker logs "$NAME" 2>&1 | grep -ci "TPM" >/dev/null && { echo "FAIL: TPM warning"; exit 1; }
 docker kill -s INT "$NAME" >/dev/null
 for _ in $(seq 40); do [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = true ] || break; sleep 1; done
 [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = false ] || { echo "FAIL: did not stop"; exit 1; }

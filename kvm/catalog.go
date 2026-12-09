@@ -229,7 +229,9 @@ func fedoraImage(rel, arch string) (osImage, error) {
 			last = err
 			continue
 		}
-		return osImage{dir + newest(imgs), dir + sums[0]}, nil
+		// the listing and the checksum from the main server, the image itself through the mirrors
+		mirror := strings.Replace(dir, "https://dl.fedoraproject.org/", "https://download.fedoraproject.org/", 1)
+		return osImage{mirror + newest(imgs), dir + sums[0]}, nil
 	}
 	return osImage{}, last
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,30 +215,26 @@ func download(c *config, img osImage) (string, error) {
 	part := dst + ".part"
 
 	say("ダウンロード中: %s", "Downloading %s", img.url)
-	client := *httpClient
-	client.Timeout = 2 * time.Hour
-	req, _ := newRequest(img.url)
-	res, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return "", fmt.Errorf("%s: HTTP %d", img.url, res.StatusCode)
-	}
-	if _, free := fsSpace(c.data); res.ContentLength > 0 && free > 0 && res.ContentLength*3 > free {
-		return "", errors.New(t("ディスクの空きが足りません", "not enough free disk space"))
-	}
 	f, err := os.Create(part)
 	if err != nil {
 		return "", err
 	}
-	pr := &progress{total: res.ContentLength}
-	_, err = io.Copy(io.MultiWriter(f, h, pr), res.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	pr := &progress{}
+	// a dropped connection continues where it stopped (Range), up to 6 tries
+	for try := 1; ; try++ {
+		err = fetchInto(c, img.url, f, h, pr)
+		if err == nil {
+			break
+		}
+		if try >= 6 {
+			f.Close()
+			os.Remove(part)
+			return "", err
+		}
+		warn("ダウンロードが途切れました（%v）。続きから取り直します…", "The download broke off (%v). Continuing…", err)
+		time.Sleep(time.Duration(try*3) * time.Second)
 	}
-	if err != nil {
+	if err := f.Close(); err != nil {
 		os.Remove(part)
 		return "", err
 	}
@@ -250,6 +247,50 @@ func download(c *config, img osImage) (string, error) {
 		return "", err
 	}
 	return dst, nil
+}
+
+// fetchInto: GET url into f from where f ends now (Range), feeding the hash on the way.
+// A server that ignores Range sends everything again: then f and the hash start over.
+func fetchInto(c *config, url string, f *os.File, h hash.Hash, pr *progress) error {
+	client := *httpClient
+	client.Timeout = 2 * time.Hour
+	req, err := newRequest(url)
+	if err != nil {
+		return err
+	}
+	if pr.done > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", pr.done))
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode == http.StatusPartialContent && pr.done > 0:
+	case res.StatusCode == http.StatusOK:
+		if pr.done > 0 { // no Range: start over
+			if err := f.Truncate(0); err != nil {
+				return err
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			h.Reset()
+			pr.done = 0
+		}
+		pr.total = res.ContentLength
+		if _, free := fsSpace(c.data); res.ContentLength > 0 && free > 0 && res.ContentLength*3 > free {
+			return errors.New(t("ディスクの空きが足りません", "not enough free disk space"))
+		}
+	default:
+		return fmt.Errorf("%s: HTTP %d", url, res.StatusCode)
+	}
+	_, err = io.Copy(io.MultiWriter(f, h, pr), res.Body)
+	if err == nil && pr.total > 0 && pr.done < pr.total {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 type progress struct {
