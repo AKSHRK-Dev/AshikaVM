@@ -160,6 +160,15 @@ serve() {
             rm -f /root/.ssh/authorized_keys.new; echo error >&3
           fi ;;
         sync) sync; echo ok >&3 ;;
+        resize)
+          # the panel console's size, for the serial console (programs there get SIGWINCH)
+          case "${2:-}:${3:-}" in
+            *[!0-9:]* | :* | *:) echo "error size" >&3 ;;
+            *)
+              con=/dev/ttyS0
+              [ -e /dev/ttyAMA0 ] && [ ! -e /dev/ttyS0 ] && con=/dev/ttyAMA0
+              stty -F "$con" rows "$2" cols "$3" 2>/dev/null && echo ok >&3 || echo "error stty" >&3 ;;
+          esac ;;
         apply) apply; echo ok >&3 ;;
         shutdown) echo ok >&3; echo .END >&3; poweroff; continue ;;
         *) echo "error unknown command" >&3 ;;

@@ -118,6 +118,12 @@ cat "$work/key.pub" "$work/key2.pub" >"$data/.ashikavm/authorized_keys.set"
 for _ in $(seq 30); do [ -f "$data/.ashikavm/authorized_keys.set" ] || break; sleep 1; done
 KEY=$work/key2 ssh_g true || fail "key set from the panel does not work"
 
+note "console size reaches the guest"
+curl -fsS --unix-socket /var/run/docker.sock -X POST "http://localhost/containers/$NAME/resize?h=41&w=133" >/dev/null || fail "docker resize"
+sz=""
+for _ in $(seq 10); do sz=$(ssh_g "stty -F /dev/ttyS0 size 2>/dev/null || stty -F /dev/ttyAMA0 size"); [ "$sz" = "41 133" ] && break; sleep 1; done
+[ "$sz" = "41 133" ] || fail "guest console size is '$sz', expected '41 133'"
+
 note "speed"
 CPU_T=$(ssh_g 'start=$(date +%s%N); i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; echo $(( ($(date +%s%N)-start)/1000000 ))')
 FILES_T=$(ssh_g 'rm -rf /root/f; mkdir /root/f; start=$(date +%s%N); i=0; while [ $i -lt 3000 ]; do echo $i > /root/f/$i; i=$((i+1)); done; sync; echo $(( ($(date +%s%N)-start)/1000000 ))')

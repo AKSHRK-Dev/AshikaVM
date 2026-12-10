@@ -9,12 +9,14 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 // vm: one run of QEMU.
@@ -337,6 +339,7 @@ func (v *vm) start() error {
 	if !v.windows {
 		go v.agentLoop()
 		go v.cmdLoop()
+		go v.watchSize()
 	}
 	return nil
 }
@@ -429,6 +432,50 @@ func (v *vm) agentLoop() {
 	v.mu.Lock()
 	v.agentReady = true
 	v.mu.Unlock()
+	v.sendSize()
 	v.syncKeys(false)
 	v.watchPanel()
+}
+
+// ---- the console's size ----
+//
+// The panel sets the size of the container's terminal (docker resize). The guest's console is its own
+// serial terminal, which does not learn that by itself: pass it to the agent, which sets it there
+// (stty), so programs that draw on the whole screen (apt's progress bar, top, fastfetch) fit.
+
+type winsize struct{ Row, Col, X, Y uint16 }
+
+func termSize() (rows, cols int, ok bool) {
+	var ws winsize
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
+	if errno != 0 || ws.Row == 0 || ws.Col == 0 {
+		return 0, 0, false
+	}
+	return int(ws.Row), int(ws.Col), true
+}
+
+func (v *vm) sendSize() {
+	v.mu.Lock()
+	ready := v.agentReady
+	v.mu.Unlock()
+	if !ready {
+		return
+	}
+	if rows, cols, ok := termSize(); ok {
+		_, _ = v.agent.agentCall(fmt.Sprintf("resize %d %d", rows, cols), 5*time.Second)
+	}
+}
+
+func (v *vm) watchSize() {
+	winch := make(chan os.Signal, 4)
+	signal.Notify(winch, syscall.SIGWINCH)
+	defer signal.Stop(winch)
+	for {
+		select {
+		case <-winch:
+			v.sendSize()
+		case <-v.exited:
+			return
+		}
+	}
 }
