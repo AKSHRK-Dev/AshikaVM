@@ -4,10 +4,10 @@
         "version": "PTDL_v2",
         "update_url": "https://raw.githubusercontent.com/AKSHRK-Dev/AshikaVM/main/egg-ashikavm.json"
     },
-    "exported_at": "2026-12-09T00:00:00+09:00",
+    "exported_at": "2026-12-10T00:00:00+09:00",
     "name": "AshikaVM",
     "author": "ashika@ashikanw.com",
-    "description": "Ubuntu, Debian, Alpine, Arch, Fedora, Rocky and many more Linux distributions in a server, as root (proot). No privileges needed, very small memory and CPU use. https://github.com/AKSHRK-Dev/AshikaVM",
+    "description": "Ubuntu, Debian, Alpine, Arch, Fedora, Rocky and 20+ more Linux distributions in a server, as root. With the \"AshikaVM + KVM\" image and /dev/kvm, each server is a real KVM virtual machine from the distribution's official cloud image (Windows from your own ISO). Otherwise it runs under proot: no privileges, very small memory and CPU use. Switch with AVM_MODE (auto / kvm / proot). https://github.com/AKSHRK-Dev/AshikaVM",
     "features": null,
     "docker_images": {
         "AshikaVM": "ghcr.io/akshrk-dev/ashikavm:latest",
@@ -111,7 +111,7 @@
         },
         {
             "name": "動かし方 (AVM_MODE)",
-            "description": "auto: with the \"AshikaVM + KVM\" image and /dev/kvm, a real virtual machine (KVM); otherwise proot. kvm: KVM only. proot: proot only. An installed OS keeps its mode until it is reinstalled.",
+            "description": "auto: a real KVM virtual machine when the \"AshikaVM + KVM\" image is used and /dev/kvm is available, proot otherwise. kvm: KVM only (stops with a message when /dev/kvm is missing). proot: always proot. An installed OS keeps its mode until it is reinstalled.",
             "env_variable": "AVM_MODE",
             "default_value": "auto",
             "user_viewable": true,
