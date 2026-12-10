@@ -30,6 +30,23 @@ jobs:
         run: shellcheck -s bash --severity=warning tests/smoke.sh tests/riscv64-vm.sh tests/gui.sh tests/kvm.sh tests/kvm-windows.sh tests/speed-proot.sh
       - name: egg is valid JSON
         run: python3 -m json.tool egg-ashikavm.json >/dev/null
+      - name: egg rules survive Laravel's split on "|" (no "|" inside a regex)
+        run: |
+          python3 - <<'PY'
+          import json, re, sys
+          bad = []
+          for v in json.load(open('egg-ashikavm.json'))['variables']:
+              for part in v['rules'].split('|'):
+                  if part.startswith('regex:'):
+                      body = part[6:]
+                      if not (body.startswith('/') and body.rfind('/') > 0):
+                          bad.append(f"{v['env_variable']}: {v['rules']}")
+                      else:
+                          re.compile(body[1:body.rfind('/')])
+          if bad:
+              print('broken rules:', *bad, sep='\n  ')
+              sys.exit(1)
+          PY
 
   test:
     needs: lint

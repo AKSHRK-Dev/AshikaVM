@@ -126,7 +126,7 @@
             "default_value": "auto",
             "user_viewable": true,
             "user_editable": true,
-            "rules": "required|string|max:20|regex:/^(auto|[0-9]+(\\.[0-9]+)?[MGT]?)$/",
+            "rules": "required|string|max:20|regex:/^[0-9A-Za-z.]+$/",
             "field_type": "text"
         },
         {
